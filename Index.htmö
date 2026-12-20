@@ -1,0 +1,276 @@
+
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Snake Battle</title>
+<style>
+*{box-sizing:border-box}
+body{
+ margin:0;
+ background:#101827;
+ color:white;
+ font-family:Arial,sans-serif;
+ text-align:center;
+ padding:15px;
+}
+h1{color:#65ff9b;margin:12px}
+.panel{
+ max-width:450px;
+ margin:auto;
+ background:#1e293b;
+ padding:15px;
+ border-radius:18px;
+}
+button{
+ background:#36d978;
+ border:0;
+ border-radius:12px;
+ padding:13px 20px;
+ font-size:17px;
+ font-weight:bold;
+ margin:5px;
+ cursor:pointer;
+ touch-action:manipulation;
+}
+input{
+ padding:12px;
+ width:130px;
+ font-size:20px;
+ text-align:center;
+ border-radius:10px;
+ border:0;
+}
+#board{
+ display:block;
+ width:100%;
+ max-width:400px;
+ aspect-ratio:1;
+ margin:15px auto;
+ background:#0b1220;
+ border:3px solid #475569;
+ border-radius:10px;
+}
+.score{
+ display:flex;
+ justify-content:space-around;
+ font-size:18px;
+}
+#controls{
+ display:grid;
+ grid-template-columns:repeat(3,70px);
+ justify-content:center;
+ gap:5px;
+ margin:12px auto;
+}
+#controls button{
+ width:70px;
+ height:60px;
+ padding:0;
+ font-size:28px;
+ background:#334155;
+ color:white;
+}
+#status{min-height:42px;color:#facc15}
+#roomCode{font-size:30px;color:#65ff9b}
+.hidden{display:none}
+</style>
+</head>
+<body>
+<div class="panel">
+<h1>🐍 SNAKE BATTLE</h1>
+<p>Du gegen Ella!</p>
+<div id="lobby">
+<button onclick="createRoom()">Spiel erstellen</button>
+<p>ODER</p>
+<input id="codeInput" placeholder="Raumcode"
+ maxlength="4" inputmode="numeric">
+<button onclick="joinRoom()">Beitreten</button>
+</div>
+<div id="roomInfo" class="hidden">
+<p>Dein Raumcode:</p>
+<div id="roomCode"></div>
+<p>Gib den Code am zweiten Handy ein.</p>
+</div>
+<p id="status">Bereit zum Spielen!</p>
+<div class="score">
+<span style="color:#65ff9b">
+Spieler 1: <b id="score1">0</b>
+</span>
+<span style="color:#60a5fa">
+Spieler 2: <b id="score2">0</b>
+</span>
+</div>
+<canvas id="board" width="360" height="360"></canvas>
+<div id="controls">
+<div></div>
+<button onclick="move(0,-1)">▲</button>
+<div></div>
+<button onclick="move(-1,0)">◀</button>
+<button onclick="move(0,1)">▼</button>
+<button onclick="move(1,0)">▶</button>
+</div>
+<button id="restart" class="hidden"
+ onclick="restart()">Nochmal spielen</button>
+</div>
+<script>
+const canvas=document.getElementById("board");
+const ctx=canvas.getContext("2d");
+const N=18;
+const CELL=20;
+let ws=null;
+let player=-1;
+let snakes=[];
+let apple=null;
+let running=false;
+function statusText(t){
+ document.getElementById("status").textContent=t;
+}
+function connect(callback){
+ if(ws && ws.readyState===1){
+  callback();
+  return;
+ }
+ const protocol=location.protocol==="https:"?"wss:":"ws:";
+ ws=new WebSocket(protocol+"//"+location.host);
+ ws.onopen=callback;
+ ws.onmessage=event=>{
+  const msg=JSON.parse(event.data);
+  if(msg.type==="joined"){
+   player=msg.player;
+   document.getElementById("lobby").classList.add("hidden");
+   document.getElementById("roomInfo").classList.remove("hidden");
+   document.getElementById("roomCode").textContent=msg.code;
+   statusText("Warte auf den zweiten Spieler...");
+  }
+  if(msg.type==="ready"){
+   statusText("Beide Spieler verbunden!");
+  }
+  if(msg.type==="start"){
+   running=true;
+   document.getElementById("restart").classList.add("hidden");
+   statusText("Los geht's! Du bist Spieler "+(player+1));
+  }
+  if(msg.type==="state"){
+   snakes=msg.snakes;
+   apple=msg.apple;
+   document.getElementById("score1").textContent=snakes[0]?.score||0;
+   document.getElementById("score2").textContent=snakes[1]?.score||0;
+   draw();
+  }
+  if(msg.type==="over"){
+   running=false;
+   if(msg.winner===-1){
+    statusText("Unentschieden!");
+   }else if(msg.winner===player){
+    statusText("🏆 Du hast gewonnen!");
+   }else{
+    statusText("Der andere Spieler gewinnt!");
+   }
+   document.getElementById("restart").classList.remove("hidden");
+  }
+  if(msg.type==="error"){
+   running=false;
+   statusText(msg.message);
+  }
+ };
+ ws.onerror=()=>statusText("Verbindungsfehler!");
+ ws.onclose=()=>{
+  running=false;
+  statusText("Verbindung getrennt. Seite neu laden.");
+ };
+}
+function createRoom(){
+ connect(()=>ws.send(JSON.stringify({type:"create"})));
+}
+function joinRoom(){
+ const code=document.getElementById("codeInput").value.trim();
+ if(!/^\d{4}$/.test(code)){
+  statusText("Bitte vierstelligen Raumcode eingeben.");
+  return;
+ }
+ connect(()=>ws.send(JSON.stringify({type:"join",code})));
+}
+function move(x,y){
+ if(!running || !ws || ws.readyState!==1)return;
+ ws.send(JSON.stringify({type:"dir",x,y}));
+}
+function restart(){
+ if(ws && ws.readyState===1){
+  ws.send(JSON.stringify({type:"restart"}));
+ }
+}
+function draw(){
+ ctx.fillStyle="#0b1220";
+ ctx.fillRect(0,0,360,360);
+ ctx.strokeStyle="#1e293b";
+ for(let i=0;i<=N;i++){
+  ctx.beginPath();
+  ctx.moveTo(i*CELL,0);
+  ctx.lineTo(i*CELL,360);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(0,i*CELL);
+  ctx.lineTo(360,i*CELL);
+  ctx.stroke();
+ }
+ if(apple){
+  ctx.fillStyle="#ff5252";
+  ctx.beginPath();
+  ctx.arc(
+   apple.x*CELL+10,
+   apple.y*CELL+10,
+   8,0,Math.PI*2
+  );
+  ctx.fill();
+ }
+ snakes.forEach((snake,i)=>{
+  ctx.fillStyle=i===0?"#65ff9b":"#60a5fa";
+  snake.body.forEach((p,j)=>{
+   ctx.globalAlpha=snake.alive?1:0.35;
+   ctx.fillRect(
+    p.x*CELL+2,
+    p.y*CELL+2,
+    CELL-4,
+    CELL-4
+   );
+  });
+ });
+ ctx.globalAlpha=1;
+}
+draw();
+document.addEventListener("keydown",e=>{
+ const dirs={
+  ArrowUp:[0,-1],
+  ArrowDown:[0,1],
+  ArrowLeft:[-1,0],
+  ArrowRight:[1,0]
+ };
+ if(dirs[e.key]){
+  e.preventDefault();
+  move(...dirs[e.key]);
+ }
+});
+let touchStart=null;
+canvas.addEventListener("touchstart",e=>{
+ touchStart={
+  x:e.touches[0].clientX,
+  y:e.touches[0].clientY
+ };
+},{passive:true});
+canvas.addEventListener("touchend",e=>{
+ if(!touchStart)return;
+ const dx=e.changedTouches[0].clientX-touchStart.x;
+ const dy=e.changedTouches[0].clientY-touchStart.y;
+ if(Math.max(Math.abs(dx),Math.abs(dy))<20)return;
+ if(Math.abs(dx)>Math.abs(dy)){
+  move(dx>0?1:-1,0);
+ }else{
+  move(0,dy>0?1:-1);
+ }
+ touchStart=null;
+},{passive:true});
+</script>
+</body>
+</html>
