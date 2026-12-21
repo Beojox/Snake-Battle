@@ -588,7 +588,7 @@
       <section class="ranking">
         <strong id="duelTitle"></strong>
         <ol id="duelRanks"></ol>
-        <small id="duelNote">Eigene Siege auf diesem Gerät je Tempo</small>
+        <small id="duelNote">Gemeinsame Online-Top-10 · nur angemeldete Spieler</small>
       </section>
       <style>
         #match header strong {
@@ -660,7 +660,7 @@
           <strong>🏆 Top 10 – <span id="ranktitle">Normal</span></strong>
         </div>
         <ol id="ranklist"></ol>
-        <div class="label">Rankings werden auf diesem Gerät gespeichert.</div>
+        <div class="label" id="soloRankNote">Rankings werden geladen …</div>
       </section>
       <div class="note">
         Wisch am Spielfeld oder benutz die Pfeile. Am Rand kommst auf der
@@ -668,6 +668,19 @@
       </div>
     </div>
     <script>
+      let onlineRanks = null;
+      const rankListeners = new Set();
+      async function loadOnlineRanks() {
+        try {
+          const rows = await request("leaderboard");
+          if (!Array.isArray(rows)) throw Error("Invalid leaderboard");
+          onlineRanks = rows;
+          rankListeners.forEach(fn => fn());
+        } catch {
+          onlineRanks = null;
+          rankListeners.forEach(fn => fn());
+        }
+      }
       let accountName = "";
       const byId = (id) => document.getElementById(id);
       function notifyAccount(text) {
@@ -752,6 +765,7 @@
           notifyAccount(err.message);
         }
       };
+      loadOnlineRanks();
       refreshAccount().catch(() =>
         notifyAccount("Konto nicht erreichbar. Gastspiel möglich."),
       );
@@ -797,7 +811,13 @@
           const list = $("ranklist");
           list.replaceChildren();
           $("ranktitle").textContent = speeds[speedKey()];
-          for (const r of entries().slice(0, 10)) {
+          const online = onlineRanks !== null;
+          const rows = online
+            ? onlineRanks.filter(r => +r.pace === +speedKey() && r.solo > 0)
+                .sort((a,b) => b.solo - a.solo || a.nickname.localeCompare(b.nickname))
+                .slice(0,10).map(r => ({name:r.nickname,score:r.solo}))
+            : entries().slice(0,10);
+          for (const r of rows) {
             const li = document.createElement("li"),
               name = document.createElement("strong"),
               pts = document.createElement("span");
@@ -811,9 +831,13 @@
             li.textContent = "Noch kein Eintrag";
             list.append(li);
           }
-          best = Math.max(0, ...entries().map((r) => r.score));
+          $("soloRankNote").textContent = online
+            ? "Gemeinsame Online-Top-10 · angemeldete Spieler"
+            : "Online-Rangliste nicht erreichbar · lokale Ergebnisse";
+          best = Math.max(0, ...rows.map(r => r.score));
           $("best").textContent = best;
         }
+        rankListeners.add(showRanks);
         function saveResult() {
           if (score <= 0) return;
           const name = $("playerName").value.trim();
@@ -823,7 +847,7 @@
           const key = speedKey();
           if (accountName === name)
             request("score", { points: score, speed: +key, name })
-              .then(refreshAccount)
+              .then(async () => { await refreshAccount(); await loadOnlineRanks(); })
               .catch(() => notifyAccount("Ergebnis nur lokal gespeichert."));
           const arr = entries().filter(
             (r) => r.name.toLowerCase() !== name.toLowerCase(),
@@ -1187,40 +1211,30 @@
         function send(msg) {
           if (socket?.readyState === 1) socket.send(JSON.stringify(msg));
         }
-        function showWins(winner) {
-          const pace = el("pace"),
-            key = "snake-duel-wins-v1-" + pace.value;
-          let rows = [];
-          try {
-            rows = JSON.parse(localStorage.getItem(key) || "[]");
-          } catch {}
-          if (winner) {
-            const row = rows.find(
-              (r) => r.name.toLowerCase() === winner.toLowerCase(),
-            );
-            if (row) row.wins++;
-            else rows.push({ name: winner, wins: 1 });
-            rows.sort(
-              (a, b) => b.wins - a.wins || a.name.localeCompare(b.name),
-            );
-            try {
-              localStorage.setItem(key, JSON.stringify(rows));
-            } catch {
-              el("duelNote").textContent = "Speichern nicht möglich.";
-            }
-          }
+        function showWins() {
+          const pace = el("pace");
           el("duelTitle").textContent =
             "Duell · Top 10 – " + pace.selectedOptions[0].textContent;
           const list = el("duelRanks");
           list.replaceChildren();
-          for (const r of rows.slice(0, 10)) {
+          const rows = onlineRanks === null ? [] :
+            onlineRanks.filter(r => +r.pace === +pace.value && r.wins > 0)
+              .sort((a,b) => b.wins-a.wins || b.duel_best-a.duel_best ||
+                a.nickname.localeCompare(b.nickname)).slice(0,10);
+          for (const r of rows) {
             const li = document.createElement("li");
-            li.textContent =
-              r.name + " · " + r.wins + (r.wins === 1 ? " Sieg" : " Siege");
+            li.textContent = r.nickname + " · " + r.wins +
+              (r.wins === 1 ? " Sieg" : " Siege") +
+              " · Rekord " + r.duel_best + " Punkte";
             list.append(li);
           }
-          if (!rows.length) list.textContent = "Noch kein Sieg";
+          if (!rows.length) list.textContent = onlineRanks === null
+            ? "Online-Rangliste derzeit nicht erreichbar"
+            : "Noch kein Sieg";
+          el("duelNote").textContent =
+            "Gemeinsame Online-Top-10 · nur angemeldete Spieler";
         }
+        rankListeners.add(showWins);
         el("pace").onchange = () => showWins();
         showWins();
         el("nick").oninput = () => (el("nick").dataset.edited = "1");
@@ -1294,10 +1308,12 @@
             const msg = JSON.parse(e.data);
             clearTimeout(timeout);
             clearTimeout(probe);
-            if (msg.saved)
+            if (msg.saved) {
               refreshAccount().catch(() =>
                 notifyAccount("Kontostand nicht abrufbar."),
               );
+              loadOnlineRanks();
+            }
             if (msg.unsaved) notifyAccount("Sieg nur lokal gespeichert.");
             if (msg.error) return stop(msg.error);
             if (msg.code) {
@@ -1321,7 +1337,8 @@
               if (state.phase === "end" && recorded !== state.r) {
                 recorded = state.r;
                 persist();
-                showWins(state.w === me ? names[me] : null);
+                showWins();
+                loadOnlineRanks();
               } else if (state.phase === "wait") showWins();
 
               render();
