@@ -1,3 +1,4 @@
+const accounts = require("./accounts");
 const http = require("http");
 const fs = require("fs");
 const path = require("path");
@@ -8,6 +9,7 @@ const { randomUUID, randomInt } = require("node:crypto");
 const rooms = new Map();
 
 const server = http.createServer((req, res) => {
+  if (req.url.startsWith("/api/")) return accounts.api(req, res);
   const file = path.join(__dirname, "index.html");
   fs.readFile(file, (err, data) => {
     if (err) {
@@ -120,7 +122,15 @@ function makeRoom(host, pace) {
       clearInterval(loop);
       state.phase = "end";
       state.w = dead[0] === dead[1] ? 2 : dead[0] ? 1 : 0;
-      if (state.w < 2) state.wins[state.w]++;
+      if (state.w < 2) {
+        state.wins[state.w]++;
+        const winner = players[state.w];
+        if (winner.user)
+          accounts
+            .record(winner.user, pace, 0, 1)
+            .then(() => send(winner, { saved: true }))
+            .catch(() => send(winner, { unsaved: true }));
+      }
     }
     sync();
   }
@@ -152,7 +162,14 @@ function discard(code, room, reason) {
     p.close();
   }
 }
-wss.on("connection", (ws) => {
+wss.on("connection", (ws, req) => {
+  if (
+    req.headers.origin !== "https://" + req.headers.host &&
+    req.headers.origin !== "http://127.0.0.1:" + PORT
+  )
+    return ws.close();
+  ws.user = accounts.session(req);
+
   let room, code, player;
   ws.alive = true;
   ws.on("pong", () => (ws.alive = true));
@@ -178,7 +195,8 @@ wss.on("connection", (ws) => {
         ![0, 1].includes(msg.player) ||
         !old ||
         !msg.token ||
-        old.token !== msg.token
+        old.token !== msg.token ||
+        old.user?.handle !== ws.user?.handle
       )
         return send(ws, {
           error: "Raum abgelaufen. Bitte einen neuen Raum erstellen.",
@@ -207,7 +225,7 @@ wss.on("connection", (ws) => {
       return send(ws, {
         error: "Bitte einen gültigen Namen eingeben (max. 18 Zeichen).",
       });
-    ws.nickname = name;
+    ws.nickname = ws.user?.name || name;
     if (msg.type === "create") {
       if (rooms.size >= 10000) return send(ws, { error: "Server voll." });
       do {
@@ -219,7 +237,11 @@ wss.on("connection", (ws) => {
     } else if (msg.type === "join") {
       code = msg.code;
       const found = rooms.get(code);
-      if (!found || found.players.length !== 1)
+      if (
+        !found ||
+        found.players.length !== 1 ||
+        (ws.user && found.players[0].user?.handle === ws.user.handle)
+      )
         return send(ws, { error: "Raum voll oder Code ungültig." });
       room = found;
       player = 1;

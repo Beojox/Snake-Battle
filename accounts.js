@@ -1,0 +1,202 @@
+const {
+  randomBytes,
+  scrypt,
+  timingSafeEqual,
+  createHmac,
+} = require("node:crypto");
+const derive = require("node:util").promisify(scrypt);
+const env = process.env,
+  key = env.supabase_secret_key || env.SUPABASE_SECRET_KEY;
+const base = (env.supabase_url || env.SUPABASE_URL || "")
+  .trim()
+  .replace(/\/$/, "");
+const sessions = new Map(),
+  limits = new Map(),
+  pending = new Set();
+const random = () => randomBytes(32).toString("hex");
+const now = () => Date.now();
+const cookie = "__Host-sb";
+function session(req) {
+  const id = (req.headers.cookie || "")
+    .split("; ")
+    .find((x) => x.startsWith(cookie + "="))
+    ?.split("=")[1];
+  const item = sessions.get(id);
+  if (item?.until > now()) return item;
+}
+function allowed(id, max) {
+  let item = limits.get(id);
+  if (!item || item.until <= now()) {
+    item = { until: now() + 60000, count: 0 };
+    limits.set(id, item);
+  }
+  return ++item.count <= max;
+}
+setInterval(() => {
+  for (const map of [sessions, limits])
+    for (const [id, x] of map) if (x.until <= now()) map.delete(id);
+}, 60000).unref();
+async function db(path, body, method = body ? "POST" : "GET") {
+  if (!key || !/^https:\/\/[a-z0-9]+\.supabase\.co$/.test(base))
+    throw Error("config");
+  const headers = { apikey: key, "Content-Type": "application/json" };
+  if (key.startsWith("eyJ")) headers.Authorization = "Bearer " + key;
+  const r = await fetch(base + "/rest/v1/" + path, {
+    method,
+    headers,
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(7000),
+    redirect: "error",
+  });
+  if (!r.ok) throw Error("database " + r.status);
+  const data = await r.text();
+  if (data) return JSON.parse(data);
+}
+async function hash(handle, pin, salt) {
+  const input = createHmac("sha256", env.SNAKE_PEPPER || key)
+    .update("snake-v1:" + handle + ":" + pin)
+    .digest();
+  return derive(input, salt, 32, {
+    N: 32768,
+    r: 8,
+    p: 3,
+    maxmem: 64 * 1024 * 1024,
+  });
+}
+function record(user, speed, points, victory) {
+  return db("rpc/sb_record", { who: user.handle, speed, points, victory });
+}
+async function api(req, res) {
+  const reply = (data, status = 200) => {
+    res.writeHead(status, {
+      "Content-Type": "application/json",
+      "Cache-Control": "no-store",
+    });
+    res.end(JSON.stringify(data));
+  };
+  const fail = (error, status = 400) => reply({ error }, status);
+  const user = session(req);
+  try {
+    if (req.url === "/api/me" && req.method === "GET") {
+      if (!user) return reply({});
+      const rows = await db(
+        "sb_scores?select=pace,solo,wins&handle=eq." + user.handle,
+      );
+      return reply({ name: user.name, rows });
+    }
+    if (
+      req.method !== "POST" ||
+      req.headers.origin !== "https://" + req.headers.host ||
+      req.headers["content-type"] !== "application/json"
+    )
+      return fail("Ungültige Anfrage.", 403);
+    let raw = "";
+    req.setEncoding("utf8");
+    for await (const part of req) {
+      raw += part;
+      if (raw.length > 1024) return fail("Eingabe zu lang.");
+    }
+    const data = JSON.parse(raw);
+    const setCookie = (value, ttl) =>
+      res.setHeader(
+        "Set-Cookie",
+        cookie +
+          "=" +
+          value +
+          "; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=" +
+          ttl,
+      );
+    if (req.url === "/api/logout") {
+      if (user) sessions.delete(user.id);
+      setCookie("", 0);
+      return reply({});
+    }
+    if (req.url === "/api/score") {
+      if (!user || user.name !== data.name)
+        return fail("Bitte erneut anmelden.", 401);
+      if (
+        ![230, 145, 85].includes(data.speed) ||
+        !Number.isInteger(data.points) ||
+        data.points < 10 ||
+        data.points > 3970 ||
+        data.points % 10 ||
+        !allowed(user.id, 20)
+      )
+        return fail("Ungültiges Ergebnis.");
+      await record(user, data.speed, data.points, 0);
+      return reply({});
+    }
+    const register = req.url === "/api/register";
+    if (!register && req.url !== "/api/login")
+      return fail("Ungültige Anfrage.");
+    const name = typeof data.name === "string" ? data.name.trim() : "";
+    if (
+      !/^[a-zA-Z0-9ÄÖÜäöüß_-]{3,18}$/.test(name) ||
+      typeof data.pin !== "string" ||
+      !/^\d{4}$/.test(data.pin)
+    )
+      return fail(
+        "Name mit 3–18 Buchstaben, Ziffern, _ oder - und vierstellige PIN eingeben.",
+      );
+    const handle = name.toLowerCase(),
+      ip =
+        req.headers["x-forwarded-for"]?.split(",").at(-1).trim() ||
+        req.socket.remoteAddress;
+    if (
+      !allowed("ip:" + ip, 24) ||
+      !allowed("name:" + handle, 10) ||
+      pending.has(handle) ||
+      pending.size >= 3
+    )
+      return fail("Bitte kurz warten.", 429);
+    pending.add(handle);
+    try {
+      const path = "sb_players?handle=eq." + handle;
+      const [row] = await db(
+        path + "&select=nickname,verifier,failed,locked_until",
+      );
+      if (register && row) return fail("Name bereits vergeben.");
+      if (row && Date.parse(row.locked_until) > now())
+        return fail("Zu viele Versuche. Bitte später erneut probieren.", 429);
+      const [salt, check] = row ? row.verifier.split(":") : [random()];
+      const digest = await hash(handle, data.pin, salt);
+      if (register)
+        await db("sb_players", {
+          handle,
+          nickname: name,
+          verifier: salt + ":" + digest.toString("hex"),
+        });
+      else if (!row || !timingSafeEqual(digest, Buffer.from(check, "hex"))) {
+        if (row) {
+          const failed = (row.locked_until ? 0 : row.failed) + 1;
+          await db(
+            path,
+            {
+              failed,
+              locked_until:
+                failed >= 5 ? new Date(now() + 900000).toISOString() : null,
+            },
+            "PATCH",
+          );
+        }
+        return fail("Name oder PIN stimmt nicht.", 401);
+      } else if (row.failed)
+        await db(path, { failed: 0, locked_until: null }, "PATCH");
+      if (user) sessions.delete(user.id);
+      const id = random();
+      sessions.set(id, {
+        id,
+        name: row?.nickname || name,
+        handle,
+        until: now() + 86400000,
+      });
+      setCookie(id, 86400);
+      reply({ ok: true });
+    } finally {
+      pending.delete(handle);
+    }
+  } catch {
+    fail("Spielkonto derzeit nicht erreichbar.", 503);
+  }
+}
+module.exports = { session, api, record };

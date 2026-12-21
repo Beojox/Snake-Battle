@@ -437,6 +437,84 @@
         color: #74deff;
       }
     </style>
+    <style>
+      #account {
+        max-width: 516px;
+        margin: 10px auto 0;
+        padding: 0 12px;
+      }
+      #account summary {
+        cursor: pointer;
+        color: #baff76;
+        font-weight: bold;
+        padding: 6px 0;
+      }
+      #account form {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
+      }
+      #account input {
+        min-width: 0;
+        width: 100%;
+        font-size: 16px;
+        border: 1px solid #578372;
+        border-radius: 10px;
+        color: white;
+        background: #102219;
+        padding: 10px;
+      }
+      #account button {
+        font-size: 14px;
+        padding: 10px 4px;
+      }
+      #account small,
+      #accountMsg {
+        color: #c4dfcd;
+        font-size: 13px;
+        line-height: 1.55;
+      }
+      .focus #account,
+      body:has(#match:not([hidden])) #account {
+        display: none;
+      }
+    </style>
+    <details id="account">
+      <summary id="accountTitle">Anmelden · Konto erstellen</summary>
+      <form id="signin">
+        <input
+          id="handle"
+          aria-label="Benutzername"
+          placeholder="Benutzername"
+          autocomplete="username"
+          required
+          minlength="3"
+          maxlength="18"
+        />
+        <input
+          id="pass"
+          type="password"
+          aria-label="Vierstellige Spiel-PIN"
+          placeholder="Spiel-PIN"
+          autocomplete="off"
+          inputmode="numeric"
+          pattern="[0-9]{4}"
+          required
+          maxlength="4"
+        />
+        <button value="login">Anmelden</button
+        ><button value="register">Konto erstellen</button>
+      </form>
+      <small id="hint"
+        >3–18 Zeichen für den Namen. Nimm eine eigene vierstellige Spiel-PIN.
+        Ohne E-Mail gibt es keinen PIN-Versand.</small
+      >
+      <div id="profile" hidden>
+        <div id="personal"></div>
+        <button id="logout">Abmelden</button>
+      </div>
+      <div role="status" id="accountMsg"></div>
+    </details>
     <nav>
       <button class="active" id="one">Solo</button
       ><button id="two">Duell · 2 Handys</button>
@@ -589,6 +667,95 @@
       </div>
     </div>
     <script>
+      let accountName = "";
+      const byId = (id) => document.getElementById(id);
+      function notifyAccount(text) {
+        byId("accountMsg").textContent = text;
+        byId("account").open = true;
+      }
+      async function request(action, data) {
+        const res = await fetch(
+          "/api/" + action,
+          data
+            ? {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(data),
+                keepalive: true,
+              }
+            : { cache: "no-store" },
+        );
+        const result = await res.json();
+        if (!res.ok) throw Error(result.error || "Konto nicht erreichbar.");
+        return result;
+      }
+      async function refreshAccount() {
+        const profile = await request("me");
+        if (!profile.name) {
+          if (accountName) notifyAccount("Bitte erneut anmelden.");
+          return;
+        }
+        accountName = profile.name;
+        for (const id of ["playerName", "nick"]) {
+          const entry = byId(id);
+          entry.value = accountName;
+          entry.readOnly = true;
+        }
+        byId("accountTitle").textContent = accountName + " · Meine Ergebnisse";
+        byId("signin").hidden = byId("hint").hidden = true;
+        byId("profile").hidden = false;
+        byId("personal").replaceChildren();
+        for (const [pace, label] of [
+          [230, "Gemütlich"],
+          [145, "Normal"],
+          [85, "Schnell"],
+        ]) {
+          const row = profile.rows.find((x) => x.pace === pace);
+          const div = document.createElement("div");
+          div.textContent =
+            label +
+            " · " +
+            (row?.solo || 0) +
+            " Punkte · " +
+            (row?.wins || 0) +
+            " Siege";
+          byId("personal").append(div);
+        }
+      }
+      byId("signin").onsubmit = async (e) => {
+        e.preventDefault();
+        if (byId("host").disabled || byId("playerName").disabled)
+          return notifyAccount("Beende zuerst das Spiel.");
+        const action = e.submitter?.value || "login";
+        const pin = byId("pass").value;
+        byId("pass").value = "";
+        const name = byId("handle").value.trim();
+        const buttons = [...byId("signin").querySelectorAll("button")];
+        buttons.forEach((b) => (b.disabled = true));
+        try {
+          await request(action, { name, pin });
+          location.reload();
+        } catch (err) {
+          notifyAccount(err.message);
+        } finally {
+          buttons.forEach((b) => (b.disabled = false));
+        }
+      };
+      byId("logout").onclick = async () => {
+        if (byId("host").disabled || byId("playerName").disabled)
+          return notifyAccount("Beende zuerst das Spiel.");
+        try {
+          await request("logout", {});
+          location.reload();
+        } catch (err) {
+          notifyAccount(err.message);
+        }
+      };
+      refreshAccount().catch(() =>
+        notifyAccount("Konto nicht erreichbar. Gastspiel möglich."),
+      );
+    </script>
+    <script>
       (() => {
         const $ = (id) => document.getElementById(id),
           c = $("board"),
@@ -651,6 +818,10 @@
             localStorage.setItem("snake-wrap-name", name);
           } catch (e) {}
           const key = speedKey();
+          if (accountName === name)
+            request("score", { points: score, speed: +key, name })
+              .then(refreshAccount)
+              .catch(() => notifyAccount("Ergebnis nur lokal gespeichert."));
           const arr = entries().filter(
             (r) => r.name.toLowerCase() !== name.toLowerCase(),
           );
@@ -1102,6 +1273,11 @@
             const msg = JSON.parse(e.data);
             clearTimeout(timeout);
             clearTimeout(probe);
+            if (msg.saved)
+              refreshAccount().catch(() =>
+                notifyAccount("Kontostand nicht abrufbar."),
+              );
+            if (msg.unsaved) notifyAccount("Sieg nur lokal gespeichert.");
             if (msg.error) return stop(msg.error);
             if (msg.code) {
               code = msg.code;
