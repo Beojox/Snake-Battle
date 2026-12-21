@@ -585,10 +585,11 @@
       </div>
       <p>
         Wisch zum Lenken. Jeder Apfel gibt 10 Punkte. Am Rand geht’s gegenüber
-        weiter. Wer eine Schlange rammt, verliert. Treffen sich beide Köpfe,
-        endet die Runde unentschieden.
+        weiter. Wer eine Schlange rammt, verliert. Scheiden beide gleichzeitig aus,
+        gewinnt, wer mehr Punkte hat. Bei Gleichstand gibt’s ein Remis.
       </p>
       <div class="ranking" id="stats"></div>
+      <small id="timing"></small>
       <section class="ranking">
         <strong id="duelTitle"></strong>
         <ol id="duelRanks"></ol>
@@ -672,6 +673,29 @@
       </div>
     </div>
     <script>
+      function bindSwipes(board, turn) {
+        let start = null;
+        board.addEventListener("pointerdown", e => {
+          if (!e.isPrimary || e.button !== 0) return;
+          start = e;
+          try { board.setPointerCapture(e.pointerId); } catch {}
+        });
+        function move(e) {
+          if (!start || start.pointerId !== e.pointerId) return;
+          const dx = e.clientX - start.clientX, dy = e.clientY - start.clientY;
+          if (Math.max(Math.abs(dx), Math.abs(dy)) < 12) return;
+          start = e;
+          if (Math.abs(dx) > Math.abs(dy)) turn(Math.sign(dx), 0);
+          else turn(0, Math.sign(dy));
+        }
+        board.addEventListener("pointermove", move);
+        function finish(e) {
+          if (start?.pointerId === e.pointerId) start = null;
+        }
+        board.addEventListener("pointerup", e => { move(e); finish(e); });
+        board.addEventListener("pointercancel", finish);
+        board.addEventListener("lostpointercapture", finish);
+      }
       let onlineRanks = null;
       const rankListeners = new Set();
       async function loadOnlineRanks() {
@@ -783,7 +807,6 @@
           U = 20;
         let snake,
           dir,
-          next,
           food,
           score,
           best = 0,
@@ -791,7 +814,7 @@
           timer = null,
           countdownTimer = null,
           countdownValue = 0,
-          turned = false;
+          turns = [];
         const speeds = { 230: "Gemütlich", 145: "Normal", 85: "Schnell" };
         let ranks = {};
         try {
@@ -934,11 +957,10 @@
             { x: 3, y: 10 },
           ];
           dir = { x: 1, y: 0 };
-          next = { ...dir };
           food = apple();
           score = 0;
           state = "ready";
-          turned = false;
+          turns.length = 0;
           ui();
           draw();
         }
@@ -953,8 +975,7 @@
           draw();
         }
         function tick() {
-          dir = { ...next };
-          turned = false;
+          dir = turns.shift() || dir;
           const h = {
             x: (snake[0].x + dir.x + N) % N,
             y: (snake[0].y + dir.y + N) % N,
@@ -983,8 +1004,7 @@
             if (document.documentElement.classList.contains("focus"))
               focusView(false);
             $("playerName").focus();
-            turned = false;
-            next = { ...dir };
+            turns.length = 0;
             return;
           }
           try {
@@ -1023,15 +1043,10 @@
           }
         }
         function steer(x, y) {
-          if (
-            state === "over" ||
-            state === "won" ||
-            turned ||
-            (x === -dir.x && y === -dir.y)
-          )
-            return;
-          next = { x, y };
-          turned = true;
+          if (state === "over" || state === "won" || turns.length >= 2) return;
+          const prev = turns.at(-1) || dir;
+          if (x === -prev.x && y === -prev.y) return;
+          if (x !== prev.x || y !== prev.y) turns.push({ x, y });
           if (state === "ready") run();
         }
         $("start").onclick = toggle;
@@ -1095,28 +1110,7 @@
           if (e.key === "Escape" && !document.fullscreenElement)
             focusView(false);
         });
-        let sx = 0,
-          sy = 0;
-        c.addEventListener(
-          "touchstart",
-          (e) => {
-            sx = e.touches[0].clientX;
-            sy = e.touches[0].clientY;
-          },
-          { passive: true },
-        );
-        function swipe(e) {
-          if (sx === null) return;
-          const dx = e.changedTouches[0].clientX - sx,
-            dy = e.changedTouches[0].clientY - sy;
-          if (Math.max(Math.abs(dx), Math.abs(dy)) < 18) return;
-          sx = null;
-          Math.abs(dx) > Math.abs(dy)
-            ? steer(Math.sign(dx), 0)
-            : steer(0, Math.sign(dy));
-        }
-        c.addEventListener("touchmove", swipe, { passive: true });
-        c.addEventListener("touchend", swipe, { passive: true });
+        bindSwipes(c, steer);
         document.addEventListener("keydown", (e) => {
           if ($("solo").hidden || e.target.matches("input,select")) return;
           let d = {
@@ -1411,44 +1405,58 @@
         function steer(dir) {
           if (state?.phase === "play") send({ dir, round: state.r });
         }
+        let lastUpdate = null, maxGap = 0, wasPlaying = false;
         function render() {
           const { s, d, p, a, phase, w, wins, f } = state;
-          el("setup").hidden = true;
-          el("match").hidden = false;
-          const waiting = ["wait", "end", "paused"].includes(phase);
-          ready.parentElement.hidden = !waiting;
-          ready.disabled = a[me];
-          ready.textContent = a[me]
-            ? "Warte auf Gegner …"
-            : phase === "end"
-              ? "Revanche bestätigen"
-              : phase === "paused"
-                ? "Weiterspielen"
-                : "Bereit";
-          info(
-            "Du bist " +
-              (me ? "Blau" : "Grün") +
-              " · " +
-              (waiting
-                ? a.some(Boolean)
-                  ? names[a.indexOf(true)] + " ist bereit"
-                  : "0 von 2 bereit"
-                : "Raum " + code),
-          );
-          el("tempo").textContent = {
-            230: "Gemütlich",
-            145: "Normal",
-            85: "Schnell",
-          }[p];
-          el("stats").textContent =
-            "Siege · " +
-            names[0] +
-            " " +
-            wins[0] +
-            " – " +
-            wins[1] +
-            " " +
-            names[1];
+          const now = performance.now();
+          if (phase === "count") {
+            maxGap = 0;
+            el("timing").textContent = "";
+          }
+          if (lastUpdate !== null && (phase === "play" || phase === "end"))
+            maxGap = Math.max(maxGap, Math.round(now - lastUpdate));
+          lastUpdate = phase === "play" ? now : null;
+          if (phase === "end" && maxGap)
+            el("timing").textContent = "Längste Pause zwischen Updates: " + maxGap + " ms (Spielschritt: " + p + " ms)";
+          if (phase !== "play" || !wasPlaying) {
+            el("setup").hidden = true;
+            el("match").hidden = false;
+            const waiting = ["wait", "end", "paused"].includes(phase);
+            ready.parentElement.hidden = !waiting;
+            ready.disabled = a[me];
+            ready.textContent = a[me]
+              ? "Warte auf Gegner …"
+              : phase === "end"
+                ? "Revanche bestätigen"
+                : phase === "paused"
+                  ? "Weiterspielen"
+                  : "Bereit";
+            info(
+              "Du bist " +
+                (me ? "Blau" : "Grün") +
+                " · " +
+                (waiting
+                  ? a.some(Boolean)
+                    ? names[a.indexOf(true)] + " ist bereit"
+                    : "0 von 2 bereit"
+                  : "Raum " + code),
+            );
+            el("tempo").textContent = {
+              230: "Gemütlich",
+              145: "Normal",
+              85: "Schnell",
+            }[p];
+            el("stats").textContent =
+              "Siege · " +
+              names[0] +
+              " " +
+              wins[0] +
+              " – " +
+              wins[1] +
+              " " +
+              names[1];
+          }
+          wasPlaying = phase === "play";
           for (let n = 0; n < 400; n++) {
             ctx.fillStyle =
               (n + Math.floor(n / 20)) % 2 ? "#153330" : "#183935";
@@ -1462,11 +1470,13 @@
           }
           dot((f % 20) * 20 + 10, Math.floor(f / 20) * 20 + 10, 8, "#ff746f");
           s.forEach((snake, i) => {
-            el(i ? "blue" : "green").textContent =
+            const scoreNode = el(i ? "blue" : "green");
+            const scoreText =
               names[i] +
               (i === me ? " (du)" : "") +
               " · " +
               (snake.length - 3) * 10;
+            if (scoreNode.textContent !== scoreText) scoreNode.textContent = scoreText;
             snake.forEach((n, j) => {
               let x = (n % 20) * 20 + 10,
                 y = Math.floor(n / 20) * 20 + 10;
@@ -1531,21 +1541,7 @@
             steer(d);
           }
         });
-        let start;
-        field.onpointerdown = (e) => {
-          field.setPointerCapture(e.pointerId);
-          start = e;
-        };
-        field.onpointermove = (e) => {
-          if (!start) return;
-          let x = e.clientX - start.clientX,
-            y = e.clientY - start.clientY;
-          if (Math.max(Math.abs(x), Math.abs(y)) > 17) {
-            steer(Math.abs(x) > Math.abs(y) ? (x > 0 ? 0 : 2) : y > 0 ? 1 : 3);
-            start = e;
-          }
-        };
-        field.onpointerup = field.onpointercancel = () => (start = null);
+        bindSwipes(field, (x, y) => steer(x ? (x > 0 ? 0 : 2) : y > 0 ? 1 : 3));
       })();
     </script>
   </body>
