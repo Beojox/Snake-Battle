@@ -69,6 +69,8 @@ async function hash(handle, pin, salt) {
     maxmem: 64 * 1024 * 1024,
   });
 }
+function leaderboard() { return db("leaderboard", ""); }
+function duelWin(user, speed, points) { return db("duelwin", user.handle, {speed, points}); }
 function record(user, speed, points, victory) {
   return db("record", user.handle, { speed, points, victory });
 }
@@ -83,6 +85,7 @@ async function api(req, res) {
   const fail = (error, status = 400) => reply({ error }, status);
   const user = session(req);
   try {
+    if (req.url === "/api/leaderboard" && req.method === "GET") return reply(await leaderboard());
     if (req.url === "/api/me" && req.method === "GET") {
       if (!user) return reply({});
       const rows = await db("scores", user.handle);
@@ -196,7 +199,7 @@ async function api(req, res) {
     fail("Spielkonto derzeit nicht erreichbar.", 503);
   }
 }
-module.exports = { session, api, record };
+module.exports = { session, api, record, duelWin };
 
 if (env.RENDER === "true") {
   Promise.all([db("lookup", "!probe"), db("scores", "!probe")]).then(
