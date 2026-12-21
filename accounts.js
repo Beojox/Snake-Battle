@@ -200,3 +200,13 @@ async function api(req, res) {
   }
 }
 module.exports = { session, api, record };
+
+if (env.RENDER === "true") {
+  Promise.all([
+    db("sb_players?select=handle&limit=0"),
+    db("sb_scores?select=pace,solo,wins&limit=0"),
+  ]).then(
+    () => console.log("Snake account database connected"),
+    err => console.error("Snake account database unavailable", /^(config|database [0-9]+)$/.test(err.message) ? err.message : "connection error")
+  );
+}
