@@ -673,10 +673,10 @@
       </div>
     </div>
     <script>
-      function bindSwipes(board, turn) {
+      function bindSwipes(board, turn, enabled = () => true) {
         let start = null;
         board.addEventListener("pointerdown", e => {
-          if (!e.isPrimary || e.button !== 0) return;
+          if (!enabled() || !e.isPrimary || e.button !== 0) return;
           start = e;
           try { board.setPointerCapture(e.pointerId); } catch {}
         });
@@ -1043,11 +1043,10 @@
           }
         }
         function steer(x, y) {
-          if (state === "over" || state === "won" || turns.length >= 2) return;
+          if (state !== "playing" || turns.length >= 2) return;
           const prev = turns.at(-1) || dir;
           if (x === -prev.x && y === -prev.y) return;
           if (x !== prev.x || y !== prev.y) turns.push({ x, y });
-          if (state === "ready") run();
         }
         $("start").onclick = toggle;
         $("reset").onclick = reset;
@@ -1110,7 +1109,7 @@
           if (e.key === "Escape" && !document.fullscreenElement)
             focusView(false);
         });
-        bindSwipes(c, steer);
+        bindSwipes(c, steer, () => state === "playing");
         document.addEventListener("keydown", (e) => {
           if ($("solo").hidden || e.target.matches("input,select")) return;
           let d = {
@@ -1122,7 +1121,7 @@
           if (d) {
             e.preventDefault();
             steer(...d);
-          } else if (e.code === "Space") {
+          } else if (e.code === "Space" && state === "playing" && !e.repeat) {
             e.preventDefault();
             toggle();
           }
