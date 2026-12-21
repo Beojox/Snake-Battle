@@ -4,7 +4,7 @@ const path = require("path");
 const { WebSocketServer } = require("ws");
 
 const PORT = process.env.PORT || 3000;
-const { randomInt } = require("node:crypto");
+const { randomUUID, randomInt } = require("node:crypto");
 const rooms = new Map();
 
 const server = http.createServer((req, res) => {
@@ -15,6 +15,7 @@ const server = http.createServer((req, res) => {
       return res.end("Spiel noch nicht hochgeladen");
     }
     res.writeHead(200, {
+      "Cache-Control": "no-store",
       "Content-Type": "text/html; charset=utf-8",
     });
     res.end(data);
@@ -30,9 +31,21 @@ function send(ws, data) {
 function makeRoom(host, pace) {
   const players = [host];
   let state, queues, loop;
+  const missing = () => players.some((p) => p.expiry || p.readyState !== 1);
+  function pause() {
+    clearInterval(loop);
+    if (state.phase === "play" || state.phase === "count")
+      state.phase = "paused";
+    state.a = [false, false];
+    queues = [[], []];
+  }
   const sync = () =>
     players.forEach((p) =>
-      send(p, { state, names: players.map((player) => player.nickname) }),
+      send(p, {
+        state,
+        missing: missing(),
+        names: players.map((player) => player.nickname),
+      }),
     );
   function init() {
     queues = [[], []];
@@ -51,10 +64,13 @@ function makeRoom(host, pace) {
     };
   }
   function confirmReady(i) {
-    if (!["wait", "end"].includes(state.phase)) return;
+    if (!["wait", "end", "paused"].includes(state.phase)) return;
     state.a[i] = true;
     if (state.a.every(Boolean)) {
-      init();
+      if (state.phase === "paused") {
+        state.a = [false, false];
+        state.r++;
+      } else init();
       state.phase = "count";
       state.count = 3;
       loop = setInterval(() => {
@@ -113,11 +129,12 @@ function makeRoom(host, pace) {
   return {
     players,
     sync,
+    pause,
     close() {
       clearInterval(loop);
     },
     input(i, msg) {
-      if (msg.round !== state.r || players.length !== 2) return;
+      if (missing() || msg.round !== state.r || players.length !== 2) return;
       if (msg.ready === true && !state.a[i]) confirmReady(i);
       else if (Number.isInteger(msg.dir) && msg.dir >= 0 && msg.dir <= 3)
         turn(i, msg.dir);
@@ -125,6 +142,16 @@ function makeRoom(host, pace) {
   };
 }
 
+function discard(code, room, reason) {
+  if (rooms.get(code) !== room) return;
+  rooms.delete(code);
+  room.close();
+  for (const p of room.players) {
+    clearTimeout(p.expiry);
+    send(p, { error: reason });
+    p.close();
+  }
+}
 wss.on("connection", (ws) => {
   let room, code, player;
   ws.alive = true;
@@ -137,7 +164,39 @@ wss.on("connection", (ws) => {
       return;
     }
     if (!msg || typeof msg !== "object") return;
-    if (room) return room.input(player, msg);
+    if (room) {
+      if (room.players[player] !== ws || rooms.get(code) !== room) return;
+      if (msg.type === "leave")
+        return discard(code, room, "Mitspieler hat den Raum verlassen.");
+      if (msg.type === "ping") return send(ws, { pong: true });
+      return room.input(player, msg);
+    }
+    if (msg.type === "resume") {
+      const found = rooms.get(msg.code);
+      const old = found?.players[msg.player];
+      if (
+        ![0, 1].includes(msg.player) ||
+        !old ||
+        !msg.token ||
+        old.token !== msg.token
+      )
+        return send(ws, {
+          error: "Raum abgelaufen. Bitte einen neuen Raum erstellen.",
+        });
+      code = msg.code;
+      room = found;
+      player = msg.player;
+      clearTimeout(old.expiry);
+      ws.nickname = old.nickname;
+      ws.token = old.token;
+      room.players[player] = ws;
+      send(old, { error: "Raum in einem anderen Tab geöffnet." });
+      old.close();
+      send(ws, { code, player, token: ws.token, name: ws.nickname });
+      if (room.players.length === 2) room.sync();
+      return;
+    }
+    ws.token = randomUUID();
     const name =
       typeof msg.name === "string" ? msg.name.trim().replace(/\s+/g, " ") : "";
     if (
@@ -166,18 +225,18 @@ wss.on("connection", (ws) => {
       player = 1;
       room.players.push(ws);
     } else return;
-    send(ws, { code, player });
+    send(ws, { code, player, token: ws.token, name: ws.nickname });
     if (player === 1) room.sync();
   });
   ws.on("close", () => {
-    if (!room || rooms.get(code) !== room) return;
-    rooms.delete(code);
-    room.close();
-    for (const other of room.players)
-      if (other !== ws) {
-        send(other, { error: "Mitspieler hat den Raum verlassen." });
-        other.close();
-      }
+    if (!room || rooms.get(code) !== room || room.players[player] !== ws)
+      return;
+    ws.expiry = setTimeout(
+      () => discard(code, room, "Raum nach Verbindungsabbruch abgelaufen."),
+      180000,
+    );
+    room.pause();
+    if (room.players.length === 2) room.sync();
   });
 });
 

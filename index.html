@@ -578,8 +578,7 @@
       </footer>
       <section class="ranking">
         <div class="rankhead">
-          <strong>🏆 Top 10 – <span id="ranktitle">Normal</span></strong
-          ><button id="clearRank" type="button">Ranking löschen</button>
+          <strong>🏆 Top 10 – <span id="ranktitle">Normal</span></strong>
         </div>
         <ol id="ranklist"></ol>
         <div class="label">Rankings werden auf diesem Gerät gespeichert.</div>
@@ -822,20 +821,6 @@
           reset();
           showRanks();
         };
-        $("clearRank").onclick = () => {
-          if (
-            !confirm("Ranking für " + speeds[speedKey()] + " wirklich löschen?")
-          )
-            return;
-          ranks[speedKey()] = [];
-          try {
-            localStorage.setItem(
-              "snake-wrap-rankings-v1",
-              JSON.stringify(ranks),
-            );
-          } catch (e) {}
-          showRanks();
-        };
         document
           .querySelectorAll("[data-d]")
           .forEach(
@@ -938,17 +923,42 @@
         const random = () => crypto.getRandomValues(new Uint32Array(1))[0];
         let socket, me, code, state, shown, timeout;
         const info = (t) => (el("info").textContent = t);
-        function stop(msg = "Noch nicht verbunden") {
+        let ticket = null,
+          retry,
+          deadline = 0,
+          probe;
+        const sessionKey = "snake-room-v2";
+        function persist() {
+          try {
+            if (ticket)
+              sessionStorage.setItem(
+                sessionKey,
+                JSON.stringify({ ...ticket, recorded }),
+              );
+            else sessionStorage.removeItem(sessionKey);
+          } catch {}
+        }
+        function disconnect() {
           clearTimeout(timeout);
+          clearTimeout(retry);
+          clearTimeout(probe);
           if (socket) {
-            socket.onclose =
-              socket.onopen =
+            socket.onopen =
               socket.onmessage =
+              socket.onclose =
               socket.onerror =
                 null;
             socket.close();
+            socket = null;
           }
-          socket = state = shown = null;
+        }
+        function stop(msg = "Noch nicht verbunden") {
+          send({ type: "leave" });
+          disconnect();
+          ticket = null;
+          persist();
+          deadline = 0;
+          state = shown = null;
           fx.replaceChildren();
           fx.className = "";
           el("match").hidden = true;
@@ -965,7 +975,23 @@
           switchMode(false);
         };
         el("leave").onclick = () => stop();
-        window.addEventListener("pagehide", () => stop());
+        window.addEventListener("pagehide", disconnect);
+        function wake() {
+          if (!ticket || document.hidden) return;
+          if (!socket) return openSocket();
+          if (socket.readyState === 1) {
+            clearTimeout(probe);
+            probe = setTimeout(() => {
+              disconnect();
+              openSocket();
+            }, 4000);
+            send({ type: "ping" });
+          }
+        }
+        window.addEventListener("pageshow", wake);
+        window.addEventListener("online", wake);
+        document.addEventListener("visibilitychange", wake);
+
         function send(msg) {
           if (socket?.readyState === 1) socket.send(JSON.stringify(msg));
         }
@@ -1024,9 +1050,35 @@
             return info("Zum Duell öffne die Spielseite im Browser.");
           for (const k of ["host", "join", "pace", "pin", "nick"])
             el(k).disabled = true;
-          info("Verbinde …");
-          const fail = () =>
-            stop("Verbindung getrennt. Bitte erneut versuchen.");
+          openSocket(
+            join
+              ? { type: "join", code: pin, name }
+              : { type: "create", name, pace: +el("pace").value },
+          );
+        }
+        function openSocket(request) {
+          disconnect();
+          info(
+            ticket
+              ? "Verbinde erneut mit Raum " + ticket.code + " …"
+              : "Verbinde …",
+          );
+          ready.disabled = true;
+          const fail = () => {
+            disconnect();
+            if (!ticket)
+              return stop("Verbindung fehlgeschlagen. Bitte erneut versuchen.");
+            if (!deadline) deadline = Date.now() + 180000;
+            if (Date.now() > deadline)
+              return stop("Verbindung nicht möglich. Bitte erneut versuchen.");
+            info(
+              "Verbindung unterbrochen. Raum " +
+                ticket.code +
+                " wird wieder verbunden …",
+            );
+            ready.disabled = true;
+            retry = setTimeout(() => openSocket(), 2000);
+          };
           try {
             socket = new WebSocket(
               (location.protocol === "https:" ? "wss://" : "ws://") +
@@ -1038,18 +1090,29 @@
           timeout = setTimeout(fail, 30000);
           socket.onopen = () =>
             send(
-              join
-                ? { type: "join", code: pin, name }
-                : { type: "create", name, pace: +el("pace").value },
+              request || {
+                type: "resume",
+                code: ticket.code,
+                player: ticket.player,
+                token: ticket.token,
+              },
             );
           socket.onerror = socket.onclose = fail;
           socket.onmessage = (e) => {
             const msg = JSON.parse(e.data);
             clearTimeout(timeout);
+            clearTimeout(probe);
             if (msg.error) return stop(msg.error);
             if (msg.code) {
               code = msg.code;
               me = msg.player;
+              deadline = 0;
+              ticket = { code, player: me, token: msg.token };
+              persist();
+              el("nick").value = msg.name;
+              for (const k of ["host", "join", "pace", "pin", "nick"])
+                el(k).disabled = true;
+
               el("room").textContent = code;
               el("share").hidden = !!me;
               info("Warte auf das zweite Handy …");
@@ -1060,10 +1123,15 @@
               el("pace").value = String(state.p);
               if (state.phase === "end" && recorded !== state.r) {
                 recorded = state.r;
+                persist();
                 showWins(state.w === me ? names[me] : null);
               } else if (state.phase === "wait") showWins();
 
               render();
+              if (msg.missing) {
+                ready.disabled = true;
+                info("Warte auf die Rückkehr des Mitspielers …");
+              }
             }
           };
         }
@@ -1084,6 +1152,18 @@
           el("pin").value = location.hash.slice(1);
           switchMode(true);
         }
+        try {
+          const saved = JSON.parse(sessionStorage.getItem(sessionKey));
+          if (
+            saved?.token &&
+            (!location.hash || location.hash === "#" + saved.code)
+          ) {
+            ticket = saved;
+            recorded = saved.recorded;
+            switchMode(true);
+            openSocket();
+          }
+        } catch {}
         el("host").onclick = () => connect(false);
         el("join").onclick = () => connect(true);
         ready.onclick = () => {
@@ -1096,14 +1176,16 @@
           const { s, d, p, a, phase, w, wins, f } = state;
           el("setup").hidden = true;
           el("match").hidden = false;
-          const waiting = phase === "wait" || phase === "end";
+          const waiting = ["wait", "end", "paused"].includes(phase);
           ready.parentElement.hidden = !waiting;
           ready.disabled = a[me];
           ready.textContent = a[me]
             ? "Warte auf Gegner …"
             : phase === "end"
               ? "Revanche bestätigen"
-              : "Bereit";
+              : phase === "paused"
+                ? "Weiterspielen"
+                : "Bereit";
           info(
             "Du bist " +
               (me ? "Blau" : "Grün") +
