@@ -175,10 +175,11 @@
       height: 100vh;
       height: 100dvh;
       min-height: 0;
+      overflow: hidden;
       max-width: 100%;
-      padding: max(6px, env(safe-area-inset-top))
+      padding: max(14px, env(safe-area-inset-top))
         max(8px, env(safe-area-inset-right))
-        max(16px, env(safe-area-inset-bottom))
+        max(22px, env(safe-area-inset-bottom))
         max(8px, env(safe-area-inset-left));
       display: grid;
       grid-template-rows: 38px minmax(0, 1fr) 20px 44px auto;
@@ -227,7 +228,7 @@
     .focus #solo .pad {
       width: min(100%, 320px);
       gap: 5px;
-      grid-template-rows: repeat(3, clamp(44px, 7.5dvh, 68px));
+      grid-template-rows: repeat(3, clamp(38px, 7dvh, 60px));
     }
     .focus #solo .pad button {
       padding: 0;
@@ -770,6 +771,8 @@
           best = 0,
           state,
           timer = null,
+          countdownTimer = null,
+          countdownValue = 0,
           turned = false;
         const speeds = { 230: "Gemütlich", 145: "Normal", 85: "Schnell" };
         let ranks = {};
@@ -850,11 +853,13 @@
             : null;
         }
         function ui() {
-          $("playerName").disabled = ["playing", "paused"].includes(state);
+          $("playerName").disabled = ["playing", "paused", "countdown"].includes(state);
           $("score").textContent = score;
           $("best").textContent = best;
           $("start").textContent =
-            state === "playing"
+            state === "countdown"
+              ? "⏳ " + countdownValue
+              : state === "playing"
               ? "Ⅱ Pause"
               : state === "paused"
                 ? "▶ Weiter"
@@ -864,6 +869,7 @@
           $("message").textContent = {
             ready: "Drück Start zum Spielen",
             playing: "Sammle die roten Äpfel!",
+            countdown: "Start in " + countdownValue + " …",
             paused: "Pause",
             over: "Game Over – " + score + " Punkte",
             won: "Gewonnen!",
@@ -891,6 +897,8 @@
         function reset() {
           if (state === "playing" || state === "paused") saveResult();
           clearInterval(timer);
+          clearInterval(countdownTimer);
+          countdownTimer = null;
           timer = null;
           snake = [
             { x: 5, y: 10 },
@@ -909,6 +917,8 @@
         function end(win) {
           saveResult();
           clearInterval(timer);
+          clearInterval(countdownTimer);
+          countdownTimer = null;
           timer = null;
           state = win ? "won" : "over";
           ui();
@@ -957,11 +967,22 @@
           } catch {}
 
           clearInterval(timer);
-          state = "playing";
+          clearInterval(countdownTimer);
+          countdownValue = 3;
+          state = "countdown";
           ui();
-          timer = setInterval(tick, Number($("speed").value));
+          countdownTimer = setInterval(() => {
+            countdownValue--;
+            if (countdownValue > 0) return ui();
+            clearInterval(countdownTimer);
+            countdownTimer = null;
+            state = "playing";
+            ui();
+            timer = setInterval(tick, Number($("speed").value));
+          }, 1000);
         }
         function toggle() {
+          if (state === "countdown") return;
           if (state === "playing") {
             clearInterval(timer);
             timer = null;
