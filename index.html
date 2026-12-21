@@ -3,7 +3,7 @@
   <meta charset="utf-8" /><meta
     name="viewport"
     content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"
-  /><meta name="theme-color" content="#102219" /><title>Snake ohne Wände</title>
+  /><meta name="theme-color" content="#102219" /><title>Snake Battle</title>
   <style>
     * {
       box-sizing: border-box;
@@ -173,7 +173,8 @@
       inset: 0;
       width: 100%;
       height: 100vh;
-      height: 100dvh;
+      height: min(100dvh, var(--visible-height, 100dvh));
+      margin: 0;
       min-height: 0;
       overflow: hidden;
       max-width: 100%;
@@ -233,7 +234,8 @@
     .focus #solo .pad button {
       padding: 0;
       height: 100%;
-      font: bold 32px/1 system-ui;
+      min-height: 0;
+      font: bold clamp(20px, 8dvh, 32px)/1 system-ui;
       color: #edffdf;
       background: #356949;
       border: 2px solid #94dba2;
@@ -254,9 +256,11 @@
       }
       .focus #solo .pad {
         align-self: center;
+        height: min(100%, 208px);
+        min-height: 0;
         grid-template-rows: repeat(
           3,
-          clamp(40px, calc((100dvh - 166px) / 3), 66px)
+          minmax(0, 1fr)
         );
       }
       .focus #solo .buttons button {
@@ -1044,8 +1048,29 @@
               (b.onclick = () => steer(...b.dataset.d.split(",").map(Number))),
           );
         const root = document.documentElement;
+        function fitSolo() {
+          if (!root.classList.contains("focus")) return;
+          const height = Math.floor(window.visualViewport?.height || innerHeight);
+          root.style.setProperty("--visible-height", height + "px");
+        }
+        window.visualViewport?.addEventListener("resize", fitSolo);
+        window.addEventListener("resize", fitSolo);
+        if (window.ResizeObserver) {
+          const observer = new ResizeObserver(([entry]) => {
+            const { width, height } = entry.contentRect;
+            const size = Math.floor(Math.min(width, height));
+            if (size && root.classList.contains("focus"))
+              c.style.width = c.style.height = size + "px";
+          });
+          observer.observe(c.parentElement);
+        }
         function focusView(on) {
           root.classList.toggle("focus", on);
+          if (on) fitSolo();
+          else {
+            root.style.removeProperty("--visible-height");
+            c.style.width = c.style.height = "";
+          }
           $("full").textContent = on ? "⛶ Zurück" : "⛶ Vollbild";
           window.scrollTo(0, 0);
         }
@@ -1080,18 +1105,18 @@
           },
           { passive: true },
         );
-        c.addEventListener(
-          "touchend",
-          (e) => {
-            let dx = e.changedTouches[0].clientX - sx,
-              dy = e.changedTouches[0].clientY - sy;
-            if (Math.max(Math.abs(dx), Math.abs(dy)) < 18) return;
-            Math.abs(dx) > Math.abs(dy)
-              ? steer(Math.sign(dx), 0)
-              : steer(0, Math.sign(dy));
-          },
-          { passive: true },
-        );
+        function swipe(e) {
+          if (sx === null) return;
+          const dx = e.changedTouches[0].clientX - sx,
+            dy = e.changedTouches[0].clientY - sy;
+          if (Math.max(Math.abs(dx), Math.abs(dy)) < 18) return;
+          sx = null;
+          Math.abs(dx) > Math.abs(dy)
+            ? steer(Math.sign(dx), 0)
+            : steer(0, Math.sign(dy));
+        }
+        c.addEventListener("touchmove", swipe, { passive: true });
+        c.addEventListener("touchend", swipe, { passive: true });
         document.addEventListener("keydown", (e) => {
           if ($("solo").hidden || e.target.matches("input,select")) return;
           let d = {
@@ -1353,7 +1378,7 @@
           const url = location.origin + location.pathname + "#" + code;
           try {
             if (navigator.share)
-              await navigator.share({ title: "Snake Duell", url });
+              await navigator.share({ title: "Snake Battle", url });
             else {
               await navigator.clipboard.writeText(url);
               info("Einladungslink kopiert.");
