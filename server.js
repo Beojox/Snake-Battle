@@ -127,7 +127,7 @@ function makeRoom(host, pace) {
         const winner = players[state.w];
         if (winner.user)
           accounts
-            .record(winner.user, pace, 0, 1)
+            .duelWin(winner.user, pace, Math.max(0, (state.s[state.w].length - 3) * 10))
             .then(() => send(winner, { saved: true }))
             .catch(() => send(winner, { unsaved: true }));
       }
