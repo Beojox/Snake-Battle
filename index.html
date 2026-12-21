@@ -447,6 +447,14 @@
         <button id="leave">Trennen</button>
       </header>
       <div id="setup" class="ranking">
+        <label for="nick">Dein Duell- und Ranking-Name</label>
+        <input
+          id="nick"
+          placeholder="Dein Spitzname"
+          maxlength="18"
+          autocomplete="off"
+        />
+
         <p>
           Beide öffnen diese Spielseite. Grün erstellt den Raum und wählt das
           Tempo. Blau tritt mit dem Code bei.
@@ -470,8 +478,8 @@
           /><button id="join">Beitreten</button>
         </div>
         <small
-          >Teile den Code nur mit deinem Mitspieler. Dein Solo-Name bleibt auf
-          dem Gerät. Beide lassen das Spiel geöffnet.</small
+          >Teile den Code nur mit deinem Mitspieler. Dein Duellname ist für dein
+          Gegenüber sichtbar.</small
         >
       </div>
       <div id="info" role="status">Noch nicht verbunden</div>
@@ -498,6 +506,29 @@
         endet die Runde unentschieden.
       </p>
       <div class="ranking" id="stats"></div>
+      <section class="ranking">
+        <strong id="duelTitle"></strong>
+        <ol id="duelRanks"></ol>
+        <small id="duelNote">Eigene Siege auf diesem Gerät je Tempo</small>
+      </section>
+      <style>
+        #match header strong {
+          max-width: 39%;
+          overflow-wrap: anywhere;
+          font-size: clamp(14px, 4vw, 18px);
+        }
+        #info,
+        #stats,
+        .ranking li {
+          overflow-wrap: anywhere;
+        }
+        #nick {
+          margin-top: 6px;
+        }
+        #stats:empty {
+          display: none;
+        }
+      </style>
     </section>
     <div class="app" id="solo">
       <header>
@@ -515,7 +546,7 @@
         </div>
       </header>
       <div class="player">
-        <label for="playerName">Spielername</label
+        <label for="playerName">Ranking-Name</label
         ><input
           id="playerName"
           maxlength="18"
@@ -616,7 +647,7 @@
         }
         function saveResult() {
           if (score <= 0) return;
-          const name = $("playerName").value.trim() || "Spieler";
+          const name = $("playerName").value.trim();
           try {
             localStorage.setItem("snake-wrap-name", name);
           } catch (e) {}
@@ -649,6 +680,7 @@
             : null;
         }
         function ui() {
+          $("playerName").disabled = ["playing", "paused"].includes(state);
           $("score").textContent = score;
           $("best").textContent = best;
           $("start").textContent =
@@ -738,6 +770,22 @@
           draw();
         }
         function run() {
+          if (!$("playerName").value.trim()) {
+            $("message").textContent = "Gib zuerst deinen Ranking-Namen ein.";
+            if (document.documentElement.classList.contains("focus"))
+              focusView(false);
+            $("playerName").focus();
+            turned = false;
+            next = { ...dir };
+            return;
+          }
+          try {
+            localStorage.setItem(
+              "snake-wrap-name",
+              $("playerName").value.trim(),
+            );
+          } catch {}
+
           clearInterval(timer);
           state = "playing";
           ui();
@@ -844,7 +892,7 @@
           { passive: true },
         );
         document.addEventListener("keydown", (e) => {
-          if ($("solo").hidden) return;
+          if ($("solo").hidden || e.target.matches("input,select")) return;
           let d = {
             ArrowUp: [0, -1],
             ArrowDown: [0, 1],
@@ -873,6 +921,9 @@
     <script>
       const el = (id) => document.getElementById(id);
       function switchMode(dual) {
+        if (dual && !el("nick").dataset.edited)
+          el("nick").value = el("playerName").value;
+
         el("solo").hidden = dual;
         el("duel").hidden = !dual;
         el("one").classList.toggle("active", !dual);
@@ -904,7 +955,7 @@
           el("setup").hidden = false;
           el("room").textContent = "";
           el("share").hidden = true;
-          for (const k of ["host", "join", "pace", "pin"])
+          for (const k of ["host", "join", "pace", "pin", "nick"])
             el(k).disabled = false;
           el("stats").textContent = "";
           info(msg);
@@ -918,14 +969,60 @@
         function send(msg) {
           if (socket?.readyState === 1) socket.send(JSON.stringify(msg));
         }
+        function showWins(winner) {
+          const pace = el("pace"),
+            key = "snake-duel-wins-v1-" + pace.value;
+          let rows = [];
+          try {
+            rows = JSON.parse(localStorage.getItem(key) || "[]");
+          } catch {}
+          if (winner) {
+            const row = rows.find(
+              (r) => r.name.toLowerCase() === winner.toLowerCase(),
+            );
+            if (row) row.wins++;
+            else rows.push({ name: winner, wins: 1 });
+            rows.sort(
+              (a, b) => b.wins - a.wins || a.name.localeCompare(b.name),
+            );
+            try {
+              localStorage.setItem(key, JSON.stringify(rows));
+            } catch {
+              el("duelNote").textContent = "Speichern nicht möglich.";
+            }
+          }
+          el("duelTitle").textContent =
+            "Duell · Top 10 – " + pace.selectedOptions[0].textContent;
+          const list = el("duelRanks");
+          list.replaceChildren();
+          for (const r of rows.slice(0, 10)) {
+            const li = document.createElement("li");
+            li.textContent =
+              r.name + " · " + r.wins + (r.wins === 1 ? " Sieg" : " Siege");
+            list.append(li);
+          }
+          if (!rows.length) list.textContent = "Noch kein Sieg";
+        }
+        el("pace").onchange = () => showWins();
+        showWins();
+        el("nick").oninput = () => (el("nick").dataset.edited = "1");
+        let names = [],
+          recorded = null;
         function connect(join) {
+          recorded = null;
+          const name = el("nick").value.trim();
+          if (!name) {
+            el("nick").focus();
+            return info("Bitte deinen Duellnamen eingeben.");
+          }
+
           stop();
           const pin = el("pin").value.trim();
           if (join && !/^[0-9]{6}$/.test(pin))
             return info("Bitte sechs Ziffern eingeben.");
           if (!location.host)
             return info("Zum Duell öffne die Spielseite im Browser.");
-          for (const k of ["host", "join", "pace", "pin"])
+          for (const k of ["host", "join", "pace", "pin", "nick"])
             el(k).disabled = true;
           info("Verbinde …");
           const fail = () =>
@@ -942,8 +1039,8 @@
           socket.onopen = () =>
             send(
               join
-                ? { type: "join", code: pin }
-                : { type: "create", pace: +el("pace").value },
+                ? { type: "join", code: pin, name }
+                : { type: "create", name, pace: +el("pace").value },
             );
           socket.onerror = socket.onclose = fail;
           socket.onmessage = (e) => {
@@ -958,7 +1055,14 @@
               info("Warte auf das zweite Handy …");
             }
             if (msg.state) {
+              names = msg.names;
               state = msg.state;
+              el("pace").value = String(state.p);
+              if (state.phase === "end" && recorded !== state.r) {
+                recorded = state.r;
+                showWins(state.w === me ? names[me] : null);
+              } else if (state.phase === "wait") showWins();
+
               render();
             }
           };
@@ -1005,7 +1109,9 @@
               (me ? "Blau" : "Grün") +
               " · " +
               (waiting
-                ? a.filter(Boolean).length + " von 2 bereit"
+                ? a.some(Boolean)
+                  ? names[a.indexOf(true)] + " ist bereit"
+                  : "0 von 2 bereit"
                 : "Raum " + code),
           );
           el("tempo").textContent = {
@@ -1014,11 +1120,14 @@
             85: "Schnell",
           }[p];
           el("stats").textContent =
-            "Siege in diesem Raum · Grün " +
+            "Siege · " +
+            names[0] +
+            " " +
             wins[0] +
             " – " +
             wins[1] +
-            " Blau";
+            " " +
+            names[1];
           for (let n = 0; n < 400; n++) {
             ctx.fillStyle =
               (n + Math.floor(n / 20)) % 2 ? "#153330" : "#183935";
@@ -1033,7 +1142,10 @@
           dot((f % 20) * 20 + 10, Math.floor(f / 20) * 20 + 10, 8, "#ff746f");
           s.forEach((snake, i) => {
             el(i ? "blue" : "green").textContent =
-              (i ? "Blau " : "Grün ") + (snake.length - 3) * 10;
+              names[i] +
+              (i === me ? " (du)" : "") +
+              " · " +
+              (snake.length - 3) * 10;
             snake.forEach((n, j) => {
               let x = (n % 20) * 20 + 10,
                 y = Math.floor(n / 20) * 20 + 10;

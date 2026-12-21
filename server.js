@@ -30,7 +30,10 @@ function send(ws, data) {
 function makeRoom(host, pace) {
   const players = [host];
   let state, queues, loop;
-  const sync = () => players.forEach((p) => send(p, { state }));
+  const sync = () =>
+    players.forEach((p) =>
+      send(p, { state, names: players.map((player) => player.nickname) }),
+    );
   function init() {
     queues = [[], []];
     state = {
@@ -135,6 +138,17 @@ wss.on("connection", (ws) => {
     }
     if (!msg || typeof msg !== "object") return;
     if (room) return room.input(player, msg);
+    const name =
+      typeof msg.name === "string" ? msg.name.trim().replace(/\s+/g, " ") : "";
+    if (
+      !name ||
+      name.length > 18 ||
+      /[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/.test(name)
+    )
+      return send(ws, {
+        error: "Bitte einen gültigen Namen eingeben (max. 18 Zeichen).",
+      });
+    ws.nickname = name;
     if (msg.type === "create") {
       if (rooms.size >= 10000) return send(ws, { error: "Server voll." });
       do {
