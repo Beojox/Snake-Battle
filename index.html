@@ -35,6 +35,7 @@
       color: #b8ff8c;
       font-size: 24px;
     }
+    #solo h1 { font-size: clamp(14px, 4.6vw, 22px); }
     .stat {
       font-size: 25px;
       font-weight: 800;
@@ -485,7 +486,7 @@
       }
     </style>
     <details id="account">
-      <summary id="accountTitle">Anmelden · Konto erstellen</summary>
+      <summary id="accountTitle">Konto wird geladen …</summary>
       <form id="signin">
         <input
           id="handle"
@@ -526,7 +527,7 @@
     </nav>
     <section id="duel" class="app" hidden>
       <header>
-        <h1>SNAKE <span style="color: #76ddff">DUELL</span></h1>
+        <h1>SNAKE <span style="color: #76ddff">BATTLE</span></h1>
         <button id="leave">Trennen</button>
       </header>
       <div id="setup" class="ranking">
@@ -621,8 +622,8 @@
           <div class="stat" id="score">0</div>
         </div>
         <div>
-          <h1>🐍 SNAKE</h1>
-          <div class="label">DURCH WÄNDE</div>
+          <h1>SNAKE <span style="color: #76ddff">BATTLE</span></h1>
+          <div class="label">SOLO</div>
         </div>
         <div>
           <div class="label">REKORD</div>
@@ -734,6 +735,7 @@
       async function refreshAccount() {
         const profile = await request("me");
         if (!profile.name) {
+          byId("accountTitle").textContent = "Anmelden · Konto erstellen";
           if (accountName) notifyAccount("Bitte erneut anmelden.");
           return;
         }
@@ -794,9 +796,13 @@
         }
       };
       loadOnlineRanks();
-      refreshAccount().catch(() =>
-        notifyAccount("Konto nicht erreichbar. Gastspiel möglich."),
-      );
+      refreshAccount().catch(() => {
+        byId("accountTitle").textContent = "Konto wird erneut geladen …";
+        setTimeout(() => refreshAccount().catch(() => {
+          byId("accountTitle").textContent = "Konto nicht erreichbar";
+          notifyAccount("Gastspiel möglich. Bitte später neu laden.");
+        }), 1500);
+      });
     </script>
     <script>
       (() => {
