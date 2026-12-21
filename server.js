@@ -121,7 +121,13 @@ function makeRoom(host, pace) {
     if (dead.some(Boolean)) {
       clearInterval(loop);
       state.phase = "end";
-      state.w = dead[0] === dead[1] ? 2 : dead[0] ? 1 : 0;
+      if (dead[0] && dead[1]) {
+        // Each segment beyond the starting three is worth ten points.
+        const lead = state.s[0].length - state.s[1].length;
+        state.w = lead === 0 ? 2 : lead > 0 ? 0 : 1;
+      } else {
+        state.w = dead[0] ? 1 : 0;
+      }
       if (state.w < 2) {
         state.wins[state.w]++;
         const winner = players[state.w];
