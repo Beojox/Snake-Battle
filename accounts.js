@@ -6,7 +6,7 @@ const {
 } = require("node:crypto");
 const derive = require("node:util").promisify(scrypt);
 const env = process.env,
-  key = env.supabase_secret_key || env.SUPABASE_SECRET_KEY;
+  key = env.SNAKE_PUBLIC_KEY;
 const base = (env.supabase_url || env.SUPABASE_URL || "")
   .trim()
   .replace(/\/$/, "");
@@ -36,24 +36,30 @@ setInterval(() => {
   for (const map of [sessions, limits])
     for (const [id, x] of map) if (x.until <= now()) map.delete(id);
 }, 60000).unref();
-async function db(path, body, method = body ? "POST" : "GET") {
-  if (!key || !/^https:\/\/[a-z0-9]+\.supabase\.co$/.test(base))
+async function db(task, who, payload = {}) {
+  if (
+    !key ||
+    !env.SNAKE_SERVER_KEY ||
+    !env.SNAKE_PEPPER ||
+    base !== "https://mucchvbetyzpevzdpxlb.supabase.co"
+  )
     throw Error("config");
-  const headers = { apikey: key, "Content-Type": "application/json" };
-  if (key.startsWith("eyJ")) headers.Authorization = "Bearer " + key;
-  const r = await fetch(base + "/rest/v1/" + path, {
-    method,
-    headers,
-    body: JSON.stringify(body),
+  const r = await fetch(base + "/rest/v1/rpc/sb_game", {
+    method: "POST",
+    headers: {
+      apikey: key,
+      "x-snake-server": env.SNAKE_SERVER_KEY,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ task, who, payload }),
     signal: AbortSignal.timeout(7000),
     redirect: "error",
   });
   if (!r.ok) throw Error("database " + r.status);
-  const data = await r.text();
-  if (data) return JSON.parse(data);
+  return await r.json();
 }
 async function hash(handle, pin, salt) {
-  const input = createHmac("sha256", env.SNAKE_PEPPER || key)
+  const input = createHmac("sha256", env.SNAKE_PEPPER)
     .update("snake-v1:" + handle + ":" + pin)
     .digest();
   return derive(input, salt, 32, {
@@ -64,7 +70,7 @@ async function hash(handle, pin, salt) {
   });
 }
 function record(user, speed, points, victory) {
-  return db("rpc/sb_record", { who: user.handle, speed, points, victory });
+  return db("record", user.handle, { speed, points, victory });
 }
 async function api(req, res) {
   const reply = (data, status = 200) => {
@@ -79,9 +85,7 @@ async function api(req, res) {
   try {
     if (req.url === "/api/me" && req.method === "GET") {
       if (!user) return reply({});
-      const rows = await db(
-        "sb_scores?select=pace,solo,wins&handle=eq." + user.handle,
-      );
+      const rows = await db("scores", user.handle);
       return reply({ name: user.name, rows });
     }
     if (
@@ -151,17 +155,14 @@ async function api(req, res) {
       return fail("Bitte kurz warten.", 429);
     pending.add(handle);
     try {
-      const path = "sb_players?handle=eq." + handle;
-      const [row] = await db(
-        path + "&select=nickname,verifier,failed,locked_until",
-      );
+      const [row] = await db("lookup", handle);
       if (register && row) return fail("Name bereits vergeben.");
       if (row && Date.parse(row.locked_until) > now())
         return fail("Zu viele Versuche. Bitte später erneut probieren.", 429);
       const [salt, check] = row ? row.verifier.split(":") : [random()];
       const digest = await hash(handle, data.pin, salt);
       if (register)
-        await db("sb_players", {
+        await db("register", handle, {
           handle,
           nickname: name,
           verifier: salt + ":" + digest.toString("hex"),
@@ -169,19 +170,15 @@ async function api(req, res) {
       else if (!row || !timingSafeEqual(digest, Buffer.from(check, "hex"))) {
         if (row) {
           const failed = (row.locked_until ? 0 : row.failed) + 1;
-          await db(
-            path,
-            {
-              failed,
-              locked_until:
-                failed >= 5 ? new Date(now() + 900000).toISOString() : null,
-            },
-            "PATCH",
-          );
+          await db("attempt", handle, {
+            failed,
+            locked_until:
+              failed >= 5 ? new Date(now() + 900000).toISOString() : null,
+          });
         }
         return fail("Name oder PIN stimmt nicht.", 401);
       } else if (row.failed)
-        await db(path, { failed: 0, locked_until: null }, "PATCH");
+        await db("attempt", handle, { failed: 0, locked_until: null });
       if (user) sessions.delete(user.id);
       const id = random();
       sessions.set(id, {
@@ -202,11 +199,14 @@ async function api(req, res) {
 module.exports = { session, api, record };
 
 if (env.RENDER === "true") {
-  Promise.all([
-    db("sb_players?select=handle&limit=0"),
-    db("sb_scores?select=pace,solo,wins&limit=0"),
-  ]).then(
+  Promise.all([db("lookup", "!probe"), db("scores", "!probe")]).then(
     () => console.log("Snake account database connected"),
-    err => console.error("Snake account database unavailable", /^(config|database [0-9]+)$/.test(err.message) ? err.message : "connection error")
+    (err) =>
+      console.error(
+        "Snake account database unavailable",
+        /^(config|database [0-9]+)$/.test(err.message)
+          ? err.message
+          : "connection error",
+      ),
   );
 }
