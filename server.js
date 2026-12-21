@@ -49,7 +49,14 @@ function makeRoom(host, pace) {
         names: players.map((player) => player.nickname),
       }),
     );
+  let lastOpening;
   function init() {
+    // Both heads can reach each opening in nine moves with one turn.
+    const openings = Array.from({ length: 8 }, (_, i) => {
+      const x = 6 + i;
+      return (19 - x) * 20 + x;
+    }).filter(cell => cell !== lastOpening);
+    lastOpening = openings[randomInt(openings.length)];
     queues = [[], []];
     state = {
       r: (state?.r || 0) + 1,
@@ -59,7 +66,7 @@ function makeRoom(host, pace) {
         [294, 295, 296],
       ],
       d: [0, 2],
-      f: 189,
+      f: lastOpening,
       a: [false, false],
       phase: "wait",
       wins: state?.wins || [0, 0],
@@ -121,7 +128,13 @@ function makeRoom(host, pace) {
     if (dead.some(Boolean)) {
       clearInterval(loop);
       state.phase = "end";
-      state.w = dead[0] === dead[1] ? 2 : dead[0] ? 1 : 0;
+      if (dead[0] && dead[1]) {
+        // Each segment beyond the starting three is worth ten points.
+        const lead = state.s[0].length - state.s[1].length;
+        state.w = lead === 0 ? 2 : lead > 0 ? 0 : 1;
+      } else {
+        state.w = dead[0] ? 1 : 0;
+      }
       if (state.w < 2) {
         state.wins[state.w]++;
         const winner = players[state.w];
