@@ -1,276 +1,1119 @@
-
-<!DOCTYPE html>
+<!doctype html>
 <html lang="de">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<title>Snake Battle</title>
-<style>
-*{box-sizing:border-box}
-body{
- margin:0;
- background:#101827;
- color:white;
- font-family:Arial,sans-serif;
- text-align:center;
- padding:15px;
-}
-h1{color:#65ff9b;margin:12px}
-.panel{
- max-width:450px;
- margin:auto;
- background:#1e293b;
- padding:15px;
- border-radius:18px;
-}
-button{
- background:#36d978;
- border:0;
- border-radius:12px;
- padding:13px 20px;
- font-size:17px;
- font-weight:bold;
- margin:5px;
- cursor:pointer;
- touch-action:manipulation;
-}
-input{
- padding:12px;
- width:130px;
- font-size:20px;
- text-align:center;
- border-radius:10px;
- border:0;
-}
-#board{
- display:block;
- width:100%;
- max-width:400px;
- aspect-ratio:1;
- margin:15px auto;
- background:#0b1220;
- border:3px solid #475569;
- border-radius:10px;
-}
-.score{
- display:flex;
- justify-content:space-around;
- font-size:18px;
-}
-#controls{
- display:grid;
- grid-template-columns:repeat(3,70px);
- justify-content:center;
- gap:5px;
- margin:12px auto;
-}
-#controls button{
- width:70px;
- height:60px;
- padding:0;
- font-size:28px;
- background:#334155;
- color:white;
-}
-#status{min-height:42px;color:#facc15}
-#roomCode{font-size:30px;color:#65ff9b}
-.hidden{display:none}
-</style>
-</head>
-<body>
-<div class="panel">
-<h1>🐍 SNAKE BATTLE</h1>
-<p>Du gegen Ella!</p>
-<div id="lobby">
-<button onclick="createRoom()">Spiel erstellen</button>
-<p>ODER</p>
-<input id="codeInput" placeholder="Raumcode"
- maxlength="4" inputmode="numeric">
-<button onclick="joinRoom()">Beitreten</button>
-</div>
-<div id="roomInfo" class="hidden">
-<p>Dein Raumcode:</p>
-<div id="roomCode"></div>
-<p>Gib den Code am zweiten Handy ein.</p>
-</div>
-<p id="status">Bereit zum Spielen!</p>
-<div class="score">
-<span style="color:#65ff9b">
-Spieler 1: <b id="score1">0</b>
-</span>
-<span style="color:#60a5fa">
-Spieler 2: <b id="score2">0</b>
-</span>
-</div>
-<canvas id="board" width="360" height="360"></canvas>
-<div id="controls">
-<div></div>
-<button onclick="move(0,-1)">▲</button>
-<div></div>
-<button onclick="move(-1,0)">◀</button>
-<button onclick="move(0,1)">▼</button>
-<button onclick="move(1,0)">▶</button>
-</div>
-<button id="restart" class="hidden"
- onclick="restart()">Nochmal spielen</button>
-</div>
-<script>
-const canvas=document.getElementById("board");
-const ctx=canvas.getContext("2d");
-const N=18;
-const CELL=20;
-let ws=null;
-let player=-1;
-let snakes=[];
-let apple=null;
-let running=false;
-function statusText(t){
- document.getElementById("status").textContent=t;
-}
-function connect(callback){
- if(ws && ws.readyState===1){
-  callback();
-  return;
- }
- const protocol=location.protocol==="https:"?"wss:":"ws:";
- ws=new WebSocket(protocol+"//"+location.host);
- ws.onopen=callback;
- ws.onmessage=event=>{
-  const msg=JSON.parse(event.data);
-  if(msg.type==="joined"){
-   player=msg.player;
-   document.getElementById("lobby").classList.add("hidden");
-   document.getElementById("roomInfo").classList.remove("hidden");
-   document.getElementById("roomCode").textContent=msg.code;
-   statusText("Warte auf den zweiten Spieler...");
-  }
-  if(msg.type==="ready"){
-   statusText("Beide Spieler verbunden!");
-  }
-  if(msg.type==="start"){
-   running=true;
-   document.getElementById("restart").classList.add("hidden");
-   statusText("Los geht's! Du bist Spieler "+(player+1));
-  }
-  if(msg.type==="state"){
-   snakes=msg.snakes;
-   apple=msg.apple;
-   document.getElementById("score1").textContent=snakes[0]?.score||0;
-   document.getElementById("score2").textContent=snakes[1]?.score||0;
-   draw();
-  }
-  if(msg.type==="over"){
-   running=false;
-   if(msg.winner===-1){
-    statusText("Unentschieden!");
-   }else if(msg.winner===player){
-    statusText("🏆 Du hast gewonnen!");
-   }else{
-    statusText("Der andere Spieler gewinnt!");
-   }
-   document.getElementById("restart").classList.remove("hidden");
-  }
-  if(msg.type==="error"){
-   running=false;
-   statusText(msg.message);
-  }
- };
- ws.onerror=()=>statusText("Verbindungsfehler!");
- ws.onclose=()=>{
-  running=false;
-  statusText("Verbindung getrennt. Seite neu laden.");
- };
-}
-function createRoom(){
- connect(()=>ws.send(JSON.stringify({type:"create"})));
-}
-function joinRoom(){
- const code=document.getElementById("codeInput").value.trim();
- if(!/^\d{4}$/.test(code)){
-  statusText("Bitte vierstelligen Raumcode eingeben.");
-  return;
- }
- connect(()=>ws.send(JSON.stringify({type:"join",code})));
-}
-function move(x,y){
- if(!running || !ws || ws.readyState!==1)return;
- ws.send(JSON.stringify({type:"dir",x,y}));
-}
-function restart(){
- if(ws && ws.readyState===1){
-  ws.send(JSON.stringify({type:"restart"}));
- }
-}
-function draw(){
- ctx.fillStyle="#0b1220";
- ctx.fillRect(0,0,360,360);
- ctx.strokeStyle="#1e293b";
- for(let i=0;i<=N;i++){
-  ctx.beginPath();
-  ctx.moveTo(i*CELL,0);
-  ctx.lineTo(i*CELL,360);
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.moveTo(0,i*CELL);
-  ctx.lineTo(360,i*CELL);
-  ctx.stroke();
- }
- if(apple){
-  ctx.fillStyle="#ff5252";
-  ctx.beginPath();
-  ctx.arc(
-   apple.x*CELL+10,
-   apple.y*CELL+10,
-   8,0,Math.PI*2
-  );
-  ctx.fill();
- }
- snakes.forEach((snake,i)=>{
-  ctx.fillStyle=i===0?"#65ff9b":"#60a5fa";
-  snake.body.forEach((p,j)=>{
-   ctx.globalAlpha=snake.alive?1:0.35;
-   ctx.fillRect(
-    p.x*CELL+2,
-    p.y*CELL+2,
-    CELL-4,
-    CELL-4
-   );
-  });
- });
- ctx.globalAlpha=1;
-}
-draw();
-document.addEventListener("keydown",e=>{
- const dirs={
-  ArrowUp:[0,-1],
-  ArrowDown:[0,1],
-  ArrowLeft:[-1,0],
-  ArrowRight:[1,0]
- };
- if(dirs[e.key]){
-  e.preventDefault();
-  move(...dirs[e.key]);
- }
-});
-let touchStart=null;
-canvas.addEventListener("touchstart",e=>{
- touchStart={
-  x:e.touches[0].clientX,
-  y:e.touches[0].clientY
- };
-},{passive:true});
-canvas.addEventListener("touchend",e=>{
- if(!touchStart)return;
- const dx=e.changedTouches[0].clientX-touchStart.x;
- const dy=e.changedTouches[0].clientY-touchStart.y;
- if(Math.max(Math.abs(dx),Math.abs(dy))<20)return;
- if(Math.abs(dx)>Math.abs(dy)){
-  move(dx>0?1:-1,0);
- }else{
-  move(0,dy>0?1:-1);
- }
- touchStart=null;
-},{passive:true});
-</script>
-</body>
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"
+  /><meta name="theme-color" content="#102219" /><title>Snake ohne Wände</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #102219;
+      color: white;
+      font-family: system-ui, sans-serif;
+      touch-action: manipulation;
+    }
+    .app {
+      max-width: 540px;
+      margin: auto;
+      padding: 12px;
+      min-height: 100dvh;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      text-align: center;
+    }
+    h1 {
+      margin: 0;
+      color: #b8ff8c;
+      font-size: 24px;
+    }
+    .stat {
+      font-size: 25px;
+      font-weight: 800;
+    }
+    .label {
+      font-size: 11px;
+      color: #a5cbb0;
+    }
+    canvas {
+      width: 100%;
+      aspect-ratio: 1;
+      border: 3px solid #5a9468;
+      border-radius: 12px;
+      touch-action: none;
+      background: #203d2b;
+    }
+    .buttons {
+      display: flex;
+      gap: 8px;
+    }
+    button,
+    select {
+      background: #315d40;
+      border: 1px solid #6aab7a;
+      border-radius: 12px;
+      color: white;
+      padding: 12px;
+      font-weight: 700;
+      font-size: 16px;
+    }
+    button {
+      cursor: pointer;
+    }
+    .buttons button {
+      flex: 1;
+    }
+    #start {
+      background: #168442;
+    }
+    .pad {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      width: min(270px, 85vw);
+      margin: 0 auto;
+    }
+    .pad button {
+      height: 60px;
+      font-size: 28px;
+    }
+    .player {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .player label {
+      white-space: nowrap;
+    }
+    .player input {
+      min-width: 0;
+      flex: 1;
+      background: #203d2b;
+      border: 1px solid #6aab7a;
+      border-radius: 10px;
+      color: white;
+      padding: 10px;
+      font-size: 16px;
+    }
+    .ranking {
+      background: #193727;
+      border: 1px solid #426e4d;
+      border-radius: 12px;
+      padding: 12px;
+    }
+    .rankhead {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .rankhead button {
+      font-size: 12px;
+      padding: 7px;
+    }
+    .ranking ol {
+      margin: 8px 0;
+      padding-left: 28px;
+    }
+    .ranking li {
+      padding: 3px 0;
+    }
+    .ranking li span {
+      float: right;
+      font-weight: 700;
+    }
+    .note {
+      text-align: center;
+      font-size: 13px;
+      color: #b7cdbc;
+    }
+    footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    #message {
+      text-align: center;
+      color: #b8ff8c;
+      font-weight: 700;
+      min-height: 22px;
+    }
+    @media (min-height: 850px) {
+      .app {
+        justify-content: space-around;
+      }
+    }
+    :fullscreen .app {
+      max-width: 600px;
+    }
+  </style>
+  <style>
+    .playarea {
+      display: contents;
+    }
+    .focus,
+    .focus body {
+      overflow: hidden;
+    }
+    .focus nav,
+    .focus #solo > :is(.player, footer, .ranking, .note),
+    .focus #solo .label:not(:first-child) {
+      display: none;
+    }
+    .focus #solo {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100vh;
+      height: 100dvh;
+      min-height: 0;
+      max-width: 100%;
+      padding: max(6px, env(safe-area-inset-top))
+        max(8px, env(safe-area-inset-right))
+        max(16px, env(safe-area-inset-bottom))
+        max(8px, env(safe-area-inset-left));
+      display: grid;
+      grid-template-rows: 38px minmax(0, 1fr) 20px 44px auto;
+      grid-template-columns: minmax(0, 1fr);
+      gap: 6px;
+      justify-items: center;
+      touch-action: none;
+      user-select: none;
+    }
+    .focus #solo header,
+    .focus #solo .buttons {
+      width: min(100%, 480px);
+      gap: 4px;
+    }
+    .focus #solo .stat {
+      font-size: 20px;
+      line-height: 22px;
+    }
+    .focus #solo h1 {
+      font-size: 19px;
+    }
+    .focus #solo .buttons button {
+      padding: 0 2px;
+      font-size: clamp(12px, 3.6vw, 16px);
+      white-space: nowrap;
+    }
+    .focus #solo .playarea {
+      display: grid;
+      place-items: center;
+      container-type: size;
+      width: 100%;
+      height: 100%;
+      min-height: 0;
+      min-width: 0;
+    }
+    .focus #board {
+      display: block;
+      width: min(100cqw, 100cqh);
+      height: min(100cqw, 100cqh);
+    }
+    .focus #message {
+      font-size: 14px;
+      line-height: 20px;
+      min-height: 0;
+    }
+    .focus #solo .pad {
+      width: min(100%, 320px);
+      gap: 5px;
+      grid-template-rows: repeat(3, clamp(44px, 7.5dvh, 68px));
+    }
+    .focus #solo .pad button {
+      padding: 0;
+      height: 100%;
+      font: bold 32px/1 system-ui;
+      color: #edffdf;
+      background: #356949;
+      border: 2px solid #94dba2;
+      touch-action: none;
+    }
+    .focus #solo .pad button:active {
+      color: #102219;
+      background: #baff76;
+    }
+    @media (min-aspect-ratio: 6/5) {
+      .focus #solo {
+        grid-template-columns: minmax(0, 1fr) min(43%, 355px);
+        grid-template-rows: 36px 20px 42px minmax(0, 1fr);
+      }
+      .focus #solo .playarea {
+        grid-column: 1;
+        grid-row: 1/-1;
+      }
+      .focus #solo .pad {
+        align-self: center;
+        grid-template-rows: repeat(
+          3,
+          clamp(40px, calc((100dvh - 166px) / 3), 66px)
+        );
+      }
+      .focus #solo .buttons button {
+        font-size: clamp(11px, 2.1vw, 15px);
+      }
+      .focus #solo h1 {
+        font-size: 15px;
+      }
+      .focus #message {
+        font-size: 12px;
+      }
+    }
+  </style>
+  <body>
+    <style>
+      [hidden] {
+        display: none !important;
+      }
+      nav {
+        display: flex;
+        gap: 6px;
+        max-width: 540px;
+        margin: auto;
+        padding: 10px 12px 0;
+      }
+      nav button {
+        flex: 1;
+      }
+      button.active,
+      #ready,
+      #host {
+        background: #baff76;
+        color: #122416;
+      }
+      button:disabled {
+        opacity: 0.55;
+      }
+      #duel {
+        gap: 9px;
+        justify-content: flex-start;
+        background: radial-gradient(ellipse at top, #193c39, transparent 58%);
+      }
+      #duel p {
+        font-size: 14px;
+        line-height: 1.45;
+        color: #bfd6cf;
+        margin: 6px 0;
+      }
+      #duel input,
+      textarea {
+        width: 100%;
+        padding: 12px;
+        background: #102219;
+        color: white;
+        border: 1px solid #578372;
+        border-radius: 10px;
+        font-size: 16px;
+      }
+      #duel button {
+        touch-action: manipulation;
+      }
+      #room {
+        font: bold 30px monospace;
+        letter-spacing: 5px;
+        text-align: center;
+        color: #baff76;
+      }
+      #info {
+        text-align: center;
+        font-weight: 650;
+      }
+      #arena {
+        position: relative;
+        width: min(100%, max(200px, 100dvh - 365px));
+        margin: auto;
+      }
+      #field {
+        display: block;
+        touch-action: none;
+        width: 100%;
+        border-color: #427266;
+      }
+      #fx {
+        position: absolute;
+        inset: 0;
+        display: grid;
+        place-content: center;
+        text-align: center;
+        pointer-events: none;
+        overflow: hidden;
+        border-radius: 12px;
+      }
+      #fx:not(:empty) {
+        background: #07171aaa;
+      }
+      #fx b {
+        font-size: clamp(28px, 9vw, 54px);
+        animation: pop 0.65s both;
+      }
+      #fx.win {
+        color: #caff72;
+      }
+      #fx.loss {
+        color: #ff858b;
+        animation: shake 0.42s;
+      }
+      #fx.loss b {
+        animation: drop 0.65s both;
+      }
+      #fx i {
+        position: absolute;
+        top: -12px;
+        width: 7px;
+        height: 13px;
+        animation: rain 2s linear forwards;
+      }
+      @keyframes pop {
+        0% {
+          transform: scale(0.3);
+          opacity: 0;
+        }
+        55% {
+          transform: scale(1.2);
+        }
+      }
+      @keyframes shake {
+        20%,
+        60% {
+          transform: translateX(-7px);
+        }
+        40%,
+        80% {
+          transform: translateX(7px);
+        }
+      }
+      @keyframes drop {
+        from {
+          transform: translateY(-100px);
+          opacity: 0;
+        }
+        70% {
+          transform: translateY(12px);
+        }
+      }
+      @keyframes rain {
+        to {
+          top: 110%;
+          transform: rotate(540deg);
+        }
+      }
+      #duel .pad {
+        gap: 4px;
+      }
+      #duel .pad button {
+        padding: 0;
+        height: clamp(36px, 6dvh, 56px);
+      }
+      #duel summary {
+        padding: 12px 0;
+        cursor: pointer;
+      }
+      #duel .buttons {
+        margin: 6px 0;
+      }
+      #duel .buttons input {
+        min-width: 0;
+        flex: 1;
+      }
+      #duel small {
+        color: #bdd4cb;
+      }
+      #duel header strong {
+        font-size: 19px;
+      }
+      #duel header strong:first-child {
+        color: #baff76;
+      }
+      #duel header strong:last-child {
+        color: #74deff;
+      }
+    </style>
+    <nav>
+      <button class="active" id="one">Solo</button
+      ><button id="two">Duell · 2 Handys</button>
+    </nav>
+    <section id="duel" class="app" hidden>
+      <header>
+        <h1>SNAKE <span style="color: #76ddff">DUELL</span></h1>
+        <button id="leave">Trennen</button>
+      </header>
+      <div id="setup" class="ranking">
+        <p>
+          Beide öffnen diese Spielseite. Grün erstellt den Raum und wählt das
+          Tempo. Blau tritt mit dem Code bei.
+        </p>
+        <div class="buttons">
+          <button id="host">Raum erstellen</button
+          ><select id="pace">
+            <option value="230">Gemütlich</option>
+            <option value="145" selected>Normal</option>
+            <option value="85">Schnell</option>
+          </select>
+        </div>
+        <div id="room"></div>
+        <button hidden id="share">Link teilen</button>
+        <div class="buttons">
+          <input
+            id="pin"
+            maxlength="6"
+            inputmode="numeric"
+            placeholder="Raumcode"
+          /><button id="join">Beitreten</button>
+        </div>
+        <small
+          >Teile den Code nur mit deinem Mitspieler. Dein Solo-Name bleibt auf
+          dem Gerät. Beide lassen das Spiel geöffnet.</small
+        >
+      </div>
+      <div id="info" role="status">Noch nicht verbunden</div>
+      <div id="match" hidden>
+        <header>
+          <strong id="green"></strong><small id="tempo"></small
+          ><strong id="blue"></strong>
+        </header>
+        <div id="arena">
+          <canvas width="400" height="400" id="field"></canvas>
+          <div id="fx"></div>
+        </div>
+        <div class="buttons"><button id="ready">Bereit</button></div>
+        <div class="pad">
+          <span></span><button data-turn="3">↑</button><span></span
+          ><button data-turn="2">←</button><span></span
+          ><button data-turn="0">→</button><span></span
+          ><button data-turn="1">↓</button>
+        </div>
+      </div>
+      <p>
+        Wisch zum Lenken. Jeder Apfel gibt 10 Punkte. Am Rand geht’s gegenüber
+        weiter. Wer eine Schlange rammt, verliert. Treffen sich beide Köpfe,
+        endet die Runde unentschieden.
+      </p>
+      <div class="ranking" id="stats"></div>
+    </section>
+    <div class="app" id="solo">
+      <header>
+        <div>
+          <div class="label">PUNKTE</div>
+          <div class="stat" id="score">0</div>
+        </div>
+        <div>
+          <h1>🐍 SNAKE</h1>
+          <div class="label">DURCH WÄNDE</div>
+        </div>
+        <div>
+          <div class="label">REKORD</div>
+          <div class="stat" id="best">0</div>
+        </div>
+      </header>
+      <div class="player">
+        <label for="playerName">Spielername</label
+        ><input
+          id="playerName"
+          maxlength="18"
+          placeholder="Dein Name"
+          autocomplete="nickname"
+        />
+      </div>
+      <div class="playarea">
+        <canvas id="board" width="400" height="400"></canvas>
+      </div>
+      <div id="message">Drück Start zum Spielen</div>
+      <div class="buttons">
+        <button id="start">▶ Start</button><button id="reset">↻ Neu</button
+        ><button id="full">⛶ Vollbild</button>
+      </div>
+      <div class="pad">
+        <span></span><button data-d="0,-1">↑</button><span></span
+        ><button data-d="-1,0">←</button><span></span
+        ><button data-d="1,0">→</button><span></span
+        ><button data-d="0,1">↓</button><span></span>
+      </div>
+      <footer>
+        <label for="speed">Tempo</label
+        ><select id="speed">
+          <option value="230">Gemütlich</option>
+          <option value="145" selected>Normal</option>
+          <option value="85">Schnell</option>
+        </select>
+      </footer>
+      <section class="ranking">
+        <div class="rankhead">
+          <strong>🏆 Top 10 – <span id="ranktitle">Normal</span></strong
+          ><button id="clearRank" type="button">Ranking löschen</button>
+        </div>
+        <ol id="ranklist"></ol>
+        <div class="label">Rankings werden auf diesem Gerät gespeichert.</div>
+      </section>
+      <div class="note">
+        Wisch am Spielfeld oder benutz die Pfeile. Am Rand kommst auf der
+        gegenüberliegenden Seite wieder rein!
+      </div>
+    </div>
+    <script>
+      (() => {
+        const $ = (id) => document.getElementById(id),
+          c = $("board"),
+          ctx = c.getContext("2d"),
+          N = 20,
+          U = 20;
+        let snake,
+          dir,
+          next,
+          food,
+          score,
+          best = 0,
+          state,
+          timer = null,
+          turned = false;
+        const speeds = { 230: "Gemütlich", 145: "Normal", 85: "Schnell" };
+        let ranks = {};
+        try {
+          ranks =
+            JSON.parse(
+              localStorage.getItem("snake-wrap-rankings-v1") || "{}",
+            ) || {};
+        } catch (e) {
+          ranks = {};
+        }
+        try {
+          best = Number(localStorage.getItem("snake-wrap-best")) || 0;
+        } catch (e) {}
+        function speedKey() {
+          return $("speed").value;
+        }
+        function entries() {
+          return Array.isArray(ranks[speedKey()]) ? ranks[speedKey()] : [];
+        }
+        function showRanks() {
+          const list = $("ranklist");
+          list.replaceChildren();
+          $("ranktitle").textContent = speeds[speedKey()];
+          for (const r of entries().slice(0, 10)) {
+            const li = document.createElement("li"),
+              name = document.createElement("strong"),
+              pts = document.createElement("span");
+            name.textContent = r.name;
+            pts.textContent = r.score + " Punkte";
+            li.append(name, pts);
+            list.append(li);
+          }
+          if (!list.children.length) {
+            const li = document.createElement("li");
+            li.textContent = "Noch kein Eintrag";
+            list.append(li);
+          }
+          best = Math.max(0, ...entries().map((r) => r.score));
+          $("best").textContent = best;
+        }
+        function saveResult() {
+          if (score <= 0) return;
+          const name = $("playerName").value.trim() || "Spieler";
+          try {
+            localStorage.setItem("snake-wrap-name", name);
+          } catch (e) {}
+          const key = speedKey();
+          const arr = entries().filter(
+            (r) => r.name.toLowerCase() !== name.toLowerCase(),
+          );
+          const prior = entries().find(
+            (r) => r.name.toLowerCase() === name.toLowerCase(),
+          );
+          arr.push({ name, score: Math.max(score, prior?.score || 0) });
+          arr.sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
+          ranks[key] = arr.slice(0, 10);
+          try {
+            localStorage.setItem(
+              "snake-wrap-rankings-v1",
+              JSON.stringify(ranks),
+            );
+          } catch (e) {}
+          showRanks();
+        }
+        function apple() {
+          let free = [];
+          for (let y = 0; y < N; y++)
+            for (let x = 0; x < N; x++)
+              if (!snake.some((p) => p.x === x && p.y === y))
+                free.push({ x, y });
+          return free.length
+            ? free[Math.floor(Math.random() * free.length)]
+            : null;
+        }
+        function ui() {
+          $("score").textContent = score;
+          $("best").textContent = best;
+          $("start").textContent =
+            state === "playing"
+              ? "Ⅱ Pause"
+              : state === "paused"
+                ? "▶ Weiter"
+                : state === "ready"
+                  ? "▶ Start"
+                  : "↻ Nochmal";
+          $("message").textContent = {
+            ready: "Drück Start zum Spielen",
+            playing: "Sammle die roten Äpfel!",
+            paused: "Pause",
+            over: "Game Over – " + score + " Punkte",
+            won: "Gewonnen!",
+          }[state];
+        }
+        function draw() {
+          for (let y = 0; y < N; y++)
+            for (let x = 0; x < N; x++) {
+              ctx.fillStyle = (x + y) % 2 ? "#203b29" : "#284730";
+              ctx.fillRect(x * U, y * U, U, U);
+            }
+          if (food) {
+            ctx.fillStyle = "#ff565c";
+            ctx.beginPath();
+            ctx.arc(food.x * U + 10, food.y * U + 10, 8, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          snake.forEach((p, i) => {
+            ctx.fillStyle = i === 0 ? "#c5ff75" : i % 2 ? "#63d87b" : "#86e994";
+            ctx.beginPath();
+            ctx.roundRect(p.x * U + 1, p.y * U + 1, 18, 18, 5);
+            ctx.fill();
+          });
+        }
+        function reset() {
+          if (state === "playing" || state === "paused") saveResult();
+          clearInterval(timer);
+          timer = null;
+          snake = [
+            { x: 5, y: 10 },
+            { x: 4, y: 10 },
+            { x: 3, y: 10 },
+          ];
+          dir = { x: 1, y: 0 };
+          next = { ...dir };
+          food = apple();
+          score = 0;
+          state = "ready";
+          turned = false;
+          ui();
+          draw();
+        }
+        function end(win) {
+          saveResult();
+          clearInterval(timer);
+          timer = null;
+          state = win ? "won" : "over";
+          ui();
+          draw();
+        }
+        function tick() {
+          dir = { ...next };
+          turned = false;
+          const h = {
+            x: (snake[0].x + dir.x + N) % N,
+            y: (snake[0].y + dir.y + N) % N,
+          };
+          const eat = food && h.x === food.x && h.y === food.y;
+          const occupied = eat ? snake : snake.slice(0, -1);
+          if (occupied.some((p) => p.x === h.x && p.y === h.y)) {
+            end(false);
+            return;
+          }
+          snake.unshift(h);
+          if (eat) {
+            score += 10;
+            food = apple();
+            if (!food) {
+              end(true);
+              return;
+            }
+          } else snake.pop();
+          ui();
+          draw();
+        }
+        function run() {
+          clearInterval(timer);
+          state = "playing";
+          ui();
+          timer = setInterval(tick, Number($("speed").value));
+        }
+        function toggle() {
+          if (state === "playing") {
+            clearInterval(timer);
+            timer = null;
+            state = "paused";
+            ui();
+          } else if (state === "ready" || state === "paused") run();
+          else {
+            reset();
+            run();
+          }
+        }
+        function steer(x, y) {
+          if (
+            state === "over" ||
+            state === "won" ||
+            turned ||
+            (x === -dir.x && y === -dir.y)
+          )
+            return;
+          next = { x, y };
+          turned = true;
+          if (state === "ready") run();
+        }
+        $("start").onclick = toggle;
+        $("reset").onclick = reset;
+        $("speed").onchange = () => {
+          if (state === "playing" || state === "paused") saveResult();
+          reset();
+          showRanks();
+        };
+        $("clearRank").onclick = () => {
+          if (
+            !confirm("Ranking für " + speeds[speedKey()] + " wirklich löschen?")
+          )
+            return;
+          ranks[speedKey()] = [];
+          try {
+            localStorage.setItem(
+              "snake-wrap-rankings-v1",
+              JSON.stringify(ranks),
+            );
+          } catch (e) {}
+          showRanks();
+        };
+        document
+          .querySelectorAll("[data-d]")
+          .forEach(
+            (b) =>
+              (b.onclick = () => steer(...b.dataset.d.split(",").map(Number))),
+          );
+        const root = document.documentElement;
+        function focusView(on) {
+          root.classList.toggle("focus", on);
+          $("full").textContent = on ? "⛶ Zurück" : "⛶ Vollbild";
+          window.scrollTo(0, 0);
+        }
+        $("full").onclick = async () => {
+          if (root.classList.contains("focus")) {
+            if (document.fullscreenElement)
+              try {
+                await document.exitFullscreen();
+              } catch {}
+            focusView(false);
+          } else {
+            focusView(true);
+            try {
+              await root.requestFullscreen();
+            } catch {}
+          }
+        };
+        document.addEventListener("fullscreenchange", () =>
+          focusView(!!document.fullscreenElement),
+        );
+        document.addEventListener("keydown", (e) => {
+          if (e.key === "Escape" && !document.fullscreenElement)
+            focusView(false);
+        });
+        let sx = 0,
+          sy = 0;
+        c.addEventListener(
+          "touchstart",
+          (e) => {
+            sx = e.touches[0].clientX;
+            sy = e.touches[0].clientY;
+          },
+          { passive: true },
+        );
+        c.addEventListener(
+          "touchend",
+          (e) => {
+            let dx = e.changedTouches[0].clientX - sx,
+              dy = e.changedTouches[0].clientY - sy;
+            if (Math.max(Math.abs(dx), Math.abs(dy)) < 18) return;
+            Math.abs(dx) > Math.abs(dy)
+              ? steer(Math.sign(dx), 0)
+              : steer(0, Math.sign(dy));
+          },
+          { passive: true },
+        );
+        document.addEventListener("keydown", (e) => {
+          if ($("solo").hidden) return;
+          let d = {
+            ArrowUp: [0, -1],
+            ArrowDown: [0, 1],
+            ArrowLeft: [-1, 0],
+            ArrowRight: [1, 0],
+          }[e.key];
+          if (d) {
+            e.preventDefault();
+            steer(...d);
+          } else if (e.code === "Space") {
+            e.preventDefault();
+            toggle();
+          }
+        });
+        try {
+          $("playerName").value = localStorage.getItem("snake-wrap-name") || "";
+        } catch (e) {}
+        $("two").onclick = () => {
+          if (state === "playing") toggle();
+          switchMode(true);
+        };
+        reset();
+        showRanks();
+      })();
+    </script>
+    <script>
+      const el = (id) => document.getElementById(id);
+      function switchMode(dual) {
+        el("solo").hidden = dual;
+        el("duel").hidden = !dual;
+        el("one").classList.toggle("active", !dual);
+        el("two").classList.toggle("active", dual);
+        scrollTo(0, 0);
+      }
+      (() => {
+        const field = el("field"),
+          ctx = field.getContext("2d"),
+          fx = el("fx"),
+          ready = el("ready");
+        const random = () => crypto.getRandomValues(new Uint32Array(1))[0];
+        let socket, me, code, state, shown, timeout;
+        const info = (t) => (el("info").textContent = t);
+        function stop(msg = "Noch nicht verbunden") {
+          clearTimeout(timeout);
+          if (socket) {
+            socket.onclose =
+              socket.onopen =
+              socket.onmessage =
+              socket.onerror =
+                null;
+            socket.close();
+          }
+          socket = state = shown = null;
+          fx.replaceChildren();
+          fx.className = "";
+          el("match").hidden = true;
+          el("setup").hidden = false;
+          el("room").textContent = "";
+          el("share").hidden = true;
+          for (const k of ["host", "join", "pace", "pin"])
+            el(k).disabled = false;
+          el("stats").textContent = "";
+          info(msg);
+        }
+        el("one").onclick = () => {
+          stop();
+          switchMode(false);
+        };
+        el("leave").onclick = () => stop();
+        window.addEventListener("pagehide", () => stop());
+        function send(msg) {
+          if (socket?.readyState === 1) socket.send(JSON.stringify(msg));
+        }
+        function connect(join) {
+          stop();
+          const pin = el("pin").value.trim();
+          if (join && !/^[0-9]{6}$/.test(pin))
+            return info("Bitte sechs Ziffern eingeben.");
+          if (!location.host)
+            return info("Zum Duell öffne die Spielseite im Browser.");
+          for (const k of ["host", "join", "pace", "pin"])
+            el(k).disabled = true;
+          info("Verbinde …");
+          const fail = () =>
+            stop("Verbindung getrennt. Bitte erneut versuchen.");
+          try {
+            socket = new WebSocket(
+              (location.protocol === "https:" ? "wss://" : "ws://") +
+                location.host,
+            );
+          } catch {
+            return fail();
+          }
+          timeout = setTimeout(fail, 30000);
+          socket.onopen = () =>
+            send(
+              join
+                ? { type: "join", code: pin }
+                : { type: "create", pace: +el("pace").value },
+            );
+          socket.onerror = socket.onclose = fail;
+          socket.onmessage = (e) => {
+            const msg = JSON.parse(e.data);
+            clearTimeout(timeout);
+            if (msg.error) return stop(msg.error);
+            if (msg.code) {
+              code = msg.code;
+              me = msg.player;
+              el("room").textContent = code;
+              el("share").hidden = !!me;
+              info("Warte auf das zweite Handy …");
+            }
+            if (msg.state) {
+              state = msg.state;
+              render();
+            }
+          };
+        }
+        el("share").onclick = async () => {
+          const url = location.origin + location.pathname + "#" + code;
+          try {
+            if (navigator.share)
+              await navigator.share({ title: "Snake Duell", url });
+            else {
+              await navigator.clipboard.writeText(url);
+              info("Einladungslink kopiert.");
+            }
+          } catch {
+            info("Gib den Raumcode am zweiten Handy ein.");
+          }
+        };
+        if (/^#[0-9]{6}$/.test(location.hash)) {
+          el("pin").value = location.hash.slice(1);
+          switchMode(true);
+        }
+        el("host").onclick = () => connect(false);
+        el("join").onclick = () => connect(true);
+        ready.onclick = () => {
+          if (state) send({ ready: true, round: state.r });
+        };
+        function steer(dir) {
+          if (state?.phase === "play") send({ dir, round: state.r });
+        }
+        function render() {
+          const { s, d, p, a, phase, w, wins, f } = state;
+          el("setup").hidden = true;
+          el("match").hidden = false;
+          const waiting = phase === "wait" || phase === "end";
+          ready.parentElement.hidden = !waiting;
+          ready.disabled = a[me];
+          ready.textContent = a[me]
+            ? "Warte auf Gegner …"
+            : phase === "end"
+              ? "Revanche bestätigen"
+              : "Bereit";
+          info(
+            "Du bist " +
+              (me ? "Blau" : "Grün") +
+              " · " +
+              (waiting
+                ? a.filter(Boolean).length + " von 2 bereit"
+                : "Raum " + code),
+          );
+          el("tempo").textContent = {
+            230: "Gemütlich",
+            145: "Normal",
+            85: "Schnell",
+          }[p];
+          el("stats").textContent =
+            "Siege in diesem Raum · Grün " +
+            wins[0] +
+            " – " +
+            wins[1] +
+            " Blau";
+          for (let n = 0; n < 400; n++) {
+            ctx.fillStyle =
+              (n + Math.floor(n / 20)) % 2 ? "#153330" : "#183935";
+            ctx.fillRect((n % 20) * 20, Math.floor(n / 20) * 20, 20, 20);
+          }
+          function dot(x, y, r, c) {
+            ctx.fillStyle = c;
+            ctx.beginPath();
+            ctx.arc(x, y, r, 0, 7);
+            ctx.fill();
+          }
+          dot((f % 20) * 20 + 10, Math.floor(f / 20) * 20 + 10, 8, "#ff746f");
+          s.forEach((snake, i) => {
+            el(i ? "blue" : "green").textContent =
+              (i ? "Blau " : "Grün ") + (snake.length - 3) * 10;
+            snake.forEach((n, j) => {
+              let x = (n % 20) * 20 + 10,
+                y = Math.floor(n / 20) * 20 + 10;
+              ctx.fillStyle = i ? "#76ddff" : "#baff76";
+              ctx.beginPath();
+              ctx.roundRect(x - 9, y - 9, 18, 18, j ? 4 : 7);
+              ctx.fill();
+              if (!j)
+                for (let k of [-4, 4])
+                  dot(
+                    x + [4, k, -4, k][d[i]],
+                    y + [k, 4, k, -4][d[i]],
+                    2.2,
+                    "#102219",
+                  );
+            });
+          });
+          let label =
+            phase === "count"
+              ? state.count
+              : phase === "end"
+                ? w === 2
+                  ? "Remis"
+                  : w === me
+                    ? "Gewonnen!"
+                    : "Verloren"
+                : null;
+          if (label === shown) return;
+          shown = label;
+          fx.replaceChildren();
+          fx.className = "";
+          if (!label) return;
+          let b = document.createElement("b");
+          b.textContent = label;
+          fx.append(b);
+          if (phase === "end" && w !== 2) {
+            fx.className = w === me ? "win" : "loss";
+            if (w === me)
+              for (let i = 0; i < 55; i++) {
+                let t = document.createElement("i");
+                t.style.cssText =
+                  "left:" +
+                  (random() % 100) +
+                  "%;background:" +
+                  ["#ff8b93", "#baff76", "#76ddff", "#ffc749"][i % 4] +
+                  ";animation-delay:" +
+                  (random() % 900) +
+                  "ms";
+                fx.append(t);
+              }
+          }
+        }
+        document
+          .querySelectorAll("[data-turn]")
+          .forEach((b) => (b.onclick = () => steer(+b.dataset.turn)));
+        document.addEventListener("keydown", (e) => {
+          let d = ["ArrowRight", "ArrowDown", "ArrowLeft", "ArrowUp"].indexOf(
+            e.key,
+          );
+          if (state && d >= 0) {
+            e.preventDefault();
+            steer(d);
+          }
+        });
+        let start;
+        field.onpointerdown = (e) => {
+          field.setPointerCapture(e.pointerId);
+          start = e;
+        };
+        field.onpointermove = (e) => {
+          if (!start) return;
+          let x = e.clientX - start.clientX,
+            y = e.clientY - start.clientY;
+          if (Math.max(Math.abs(x), Math.abs(y)) > 17) {
+            steer(Math.abs(x) > Math.abs(y) ? (x > 0 ? 0 : 2) : y > 0 ? 1 : 3);
+            start = e;
+          }
+        };
+        field.onpointerup = field.onpointercancel = () => (start = null);
+      })();
+    </script>
+  </body>
 </html>
