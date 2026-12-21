@@ -1,5 +1,6 @@
 const {
   randomBytes,
+  createHash,
   scrypt,
   timingSafeEqual,
   createHmac,
@@ -10,19 +11,20 @@ const env = process.env,
 const base = (env.supabase_url || env.SUPABASE_URL || "")
   .trim()
   .replace(/\/$/, "");
-const sessions = new Map(),
-  limits = new Map(),
+const limits = new Map(),
   pending = new Set();
 const random = () => randomBytes(32).toString("hex");
 const now = () => Date.now();
 const cookie = "__Host-sb";
-function session(req) {
+async function session(req) {
   const id = (req.headers.cookie || "")
-    .split("; ")
+    .split(/;\s*/)
     .find((x) => x.startsWith(cookie + "="))
     ?.split("=")[1];
-  const item = sessions.get(id);
-  if (item?.until > now()) return item;
+  if (!/^[a-f0-9]{64}$/.test(id || "")) return;
+  const token = createHash("sha256").update(id).digest("hex");
+  const item = await db("session_get", token);
+  if (item?.until > now()) return { ...item, id: token };
 }
 function allowed(id, max) {
   let item = limits.get(id);
@@ -33,8 +35,7 @@ function allowed(id, max) {
   return ++item.count <= max;
 }
 setInterval(() => {
-  for (const map of [sessions, limits])
-    for (const [id, x] of map) if (x.until <= now()) map.delete(id);
+  for (const [id, x] of limits) if (x.until <= now()) limits.delete(id);
 }, 60000).unref();
 async function db(task, who, payload = {}) {
   if (
@@ -44,7 +45,8 @@ async function db(task, who, payload = {}) {
     base !== "https://mucchvbetyzpevzdpxlb.supabase.co"
   )
     throw Error("config");
-  const r = await fetch(base + "/rest/v1/rpc/sb_game", {
+  const rpc = task.startsWith("session_") ? "sb_session" : "sb_game";
+  const r = await fetch(base + "/rest/v1/rpc/" + rpc, {
     method: "POST",
     headers: {
       apikey: key,
@@ -83,9 +85,9 @@ async function api(req, res) {
     res.end(JSON.stringify(data));
   };
   const fail = (error, status = 400) => reply({ error }, status);
-  const user = session(req);
   try {
     if (req.url === "/api/leaderboard" && req.method === "GET") return reply(await leaderboard());
+    const user = await session(req);
     if (req.url === "/api/me" && req.method === "GET") {
       if (!user) return reply({});
       const rows = await db("scores", user.handle);
@@ -114,7 +116,7 @@ async function api(req, res) {
           ttl,
       );
     if (req.url === "/api/logout") {
-      if (user) sessions.delete(user.id);
+      if (user) await db("session_delete", user.id);
       setCookie("", 0);
       return reply({});
     }
@@ -182,13 +184,10 @@ async function api(req, res) {
         return fail("Name oder PIN stimmt nicht.", 401);
       } else if (row.failed)
         await db("attempt", handle, { failed: 0, locked_until: null });
-      if (user) sessions.delete(user.id);
       const id = random();
-      sessions.set(id, {
-        id,
-        name: row?.nickname || name,
-        handle,
-        until: now() + 86400000,
+      await db("session_create", handle, {
+        token: createHash("sha256").update(id).digest("hex"),
+        old: user?.id,
       });
       setCookie(id, 86400);
       reply({ ok: true });

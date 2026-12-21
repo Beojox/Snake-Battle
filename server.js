@@ -181,12 +181,17 @@ wss.on("connection", (ws, req) => {
     req.headers.origin !== "http://127.0.0.1:" + PORT
   )
     return ws.close();
-  ws.user = accounts.session(req);
+  const identity = accounts.session(req).catch(() => {
+    ws.close(1011, "Konto nicht erreichbar");
+    return null;
+  });
 
   let room, code, player;
   ws.alive = true;
   ws.on("pong", () => (ws.alive = true));
-  ws.on("message", (raw) => {
+  ws.on("message", async (raw) => {
+    ws.user = await identity;
+    if (ws.readyState !== 1) return;
     let msg;
     try {
       msg = JSON.parse(raw);
