@@ -599,7 +599,8 @@
         </div>
       </div>
       <p>
-        Wisch zum Lenken. Jeder Apfel gibt 10 Punkte. Am Rand geht’s gegenüber
+        Wisch zum Lenken. Deine Farbe gibt 10 Punkte, die andere bleibt liegen.
+        Nach fünf Farbtreffern erscheint ein Goldstern für beide (+30). Am Rand geht’s gegenüber
         weiter. Wer eine Schlange rammt, verliert. Scheiden beide gleichzeitig aus,
         gewinnt, wer mehr Punkte hat. Bei Gleichstand gibt’s ein Remis.
       </p>
@@ -1487,14 +1488,37 @@
             ctx.arc(x, y, r, 0, 7);
             ctx.fill();
           }
-          dot((f % 20) * 20 + 10, Math.floor(f / 20) * 20 + 10, 8, "#ff746f");
+          if (Array.isArray(f)) {
+            f.forEach((n, i) => {
+              if (n < 0) return;
+              const x = n % 20 * 20 + 10, y = Math.floor(n / 20) * 20 + 10;
+              dot(x, y, 9, "#fff");
+              dot(x, y, 7.5, i ? "#29bfff" : "#91ef36");
+              dot(x, y, 3, "#113730");
+            });
+            if (state.gold >= 0) {
+              ctx.save();
+              ctx.translate(state.gold % 20 * 20 + 10, Math.floor(state.gold / 20) * 20 + 10);
+              ctx.shadowColor = "#ffae00";
+              ctx.shadowBlur = 7;
+              ctx.fillStyle = "#ffdc35";
+              ctx.beginPath();
+              for (let k = 0; k < 10; k++) {
+                const r = k % 2 ? 5 : 10, t = k * Math.PI / 5;
+                ctx.lineTo(r * Math.sin(t), -r * Math.cos(t));
+              }
+              ctx.closePath();
+              ctx.fill();
+              ctx.restore();
+            }
+          } else dot((f % 20) * 20 + 10, Math.floor(f / 20) * 20 + 10, 8, "#ff746f");
           s.forEach((snake, i) => {
             const scoreNode = el(i ? "blue" : "green");
             const scoreText =
               names[i] +
               (i === me ? " (du)" : "") +
               " · " +
-              (snake.length - 3) * 10;
+              (state.points?.[i] ?? (snake.length - 3) * 10);
             if (scoreNode.textContent !== scoreText) scoreNode.textContent = scoreText;
             snake.forEach((n, j) => {
               let x = (n % 20) * 20 + 10,

@@ -51,7 +51,7 @@ function makeRoom(host, pace) {
     );
   let lastOpening;
   function init() {
-    // Both heads can reach each opening in nine moves with one turn.
+    // Mirror the two targets so each player starts nine moves away.
     const openings = Array.from({ length: 8 }, (_, i) => {
       const x = 6 + i;
       return (19 - x) * 20 + x;
@@ -66,7 +66,11 @@ function makeRoom(host, pace) {
         [294, 295, 296],
       ],
       d: [0, 2],
-      f: lastOpening,
+      f: [lastOpening, 399 - lastOpening],
+      gold: -1,
+      points: [0, 0],
+      growth: [0, 0],
+      untilGold: 5,
       a: [false, false],
       phase: "wait",
       wins: state?.wins || [0, 0],
@@ -107,30 +111,43 @@ function makeRoom(host, pace) {
         20 * ((Math.floor(h / 20) + [0, 1, 0, -1][d[i]] + 20) % 20)
       );
     });
-    const bodies = s.map((a, i) => (heads[i] === f ? a : a.slice(0, -1)));
+    const gain = heads.map((h, i) => h === state.gold ? 3 : h === f[i] ? 1 : 0);
+    const bodies = s.map((a, i) =>
+      gain[i] || state.growth[i] ? a : a.slice(0, -1),
+    );
     const dead = heads.map(
       (h) => heads[0] === heads[1] || bodies.some((a) => a.includes(h)),
     );
     if (!dead.some(Boolean)) {
       state.s = bodies.map((a, i) => [heads[i], ...a]);
-      if (heads.includes(f)) {
-        const used = new Set(state.s.flat()),
-          free = Array.from({ length: 400 }, (_, i) => i).filter(
-            (i) => !used.has(i),
-          );
-        if (free.length) state.f = free[randomInt(free.length)];
-        else {
-          state.f = -1;
-          dead.fill(true);
+      if (gain.some(Boolean)) {
+        const used = new Set(state.s.flat());
+        const free = Array.from({ length: 400 }, (_, i) => i)
+          .filter(n => !used.has(n) && !f.includes(n) && n !== state.gold);
+        const pick = () => free.length ? free.splice(randomInt(free.length), 1)[0] : -1;
+        if (gain.includes(3)) {
+          state.gold = -1;
+          state.untilGold = 5;
         }
+        for (const [i, amount] of gain.entries()) {
+          state.points[i] += amount * 10;
+          if (amount === 1) {
+            f[i] = pick();
+            if (state.gold < 0) state.untilGold--;
+          }
+        }
+        if (state.gold < 0 && state.untilGold <= 0 && free.length > 2)
+          state.gold = pick();
+        if (f.includes(-1)) dead.fill(true);
       }
+      // Award the full bonus immediately, grow one cell per step.
+      state.growth = gain.map((amount, i) => Math.max(0, state.growth[i] + amount - 1));
     }
     if (dead.some(Boolean)) {
       clearInterval(loop);
       state.phase = "end";
       if (dead[0] && dead[1]) {
-        // Each segment beyond the starting three is worth ten points.
-        const lead = state.s[0].length - state.s[1].length;
+        const lead = state.points[0] - state.points[1];
         state.w = lead === 0 ? 2 : lead > 0 ? 0 : 1;
       } else {
         state.w = dead[0] ? 1 : 0;
@@ -140,7 +157,7 @@ function makeRoom(host, pace) {
         const winner = players[state.w];
         if (winner.user)
           accounts
-            .duelWin(winner.user, pace, Math.max(0, (state.s[state.w].length - 3) * 10))
+            .duelWin(winner.user, pace, state.points[state.w])
             .then(() => send(winner, { saved: true }))
             .catch(() => send(winner, { unsaved: true }));
       }
