@@ -109,12 +109,24 @@
     .pad button:nth-of-type(4) { grid-column: 2; grid-row: 3; }
     .pad span { display: none; }
     .player {
-      display: flex;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(132px, 42%);
+      gap: 5px 10px;
       align-items: center;
-      gap: 10px;
+    }
+    .player input, .player select {
+      width: 100%;
+      height: 44px;
+      min-width: 0;
+    }
+    .player select {
+      padding: 0 6px;
+      color: #baff76;
+      border-radius: 10px;
     }
     .player label {
-      white-space: nowrap;
+      font-size: 14px;
+      color: #c4dfcd;
     }
     .player input {
       min-width: 0;
@@ -158,11 +170,6 @@
       font-size: 13px;
       color: #b7cdbc;
     }
-    footer {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-    }
     #message {
       text-align: center;
       color: #b8ff8c;
@@ -187,7 +194,7 @@
       overflow: hidden;
     }
     .focus nav,
-    .focus #solo > :is(.player, footer, .ranking, .note),
+    .focus #solo > :is(.player, .ranking, .note),
     .focus #solo .label:not(:first-child) {
       display: none;
     }
@@ -732,13 +739,19 @@
         </div>
       </header>
       <div class="player">
-        <label for="playerName">Ranking-Name</label
-        ><input
+        <label for="playerName">Ranking-Name</label>
+        <label for="speed">Tempo</label>
+        <input
           id="playerName"
           maxlength="18"
           placeholder="Dein Name"
           autocomplete="nickname"
         />
+        <select id="speed">
+          <option value="230">Gemütlich</option>
+          <option value="145" selected>Normal</option>
+          <option value="85">Schnell</option>
+        </select>
       </div>
       <div class="playarea">
         <canvas id="board" width="400" height="400"></canvas>
@@ -754,14 +767,6 @@
         ><button data-d="1,0">→</button><span></span
         ><button data-d="0,1">↓</button><span></span>
       </div>
-      <footer>
-        <label for="speed">Tempo</label
-        ><select id="speed">
-          <option value="230">Gemütlich</option>
-          <option value="145" selected>Normal</option>
-          <option value="85">Schnell</option>
-        </select>
-      </footer>
       <section class="ranking">
         <div class="rankhead">
           <strong>🏆 Top 10 – <span id="ranktitle">Normal</span></strong>
