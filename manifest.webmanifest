@@ -1,0 +1,25 @@
+{
+  "id": "/",
+  "name": "Snake Battle",
+  "short_name": "Snake Battle",
+  "lang": "de",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "theme_color": "#102219",
+  "background_color": "#102219",
+  "icons": [
+    {
+      "src": "/snake-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/snake-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -8,7 +8,22 @@ const PORT = process.env.PORT || 3000;
 const { randomUUID, randomInt } = require("node:crypto");
 const rooms = new Map();
 
+const assets = new Map(Object.entries(require("./icons.json")).map(
+  ([url, data]) => [url, ["image/png", Buffer.from(data, "base64")]],
+));
+assets.set("/manifest.webmanifest", [
+  "application/manifest+json", fs.readFileSync(path.join(__dirname, "manifest.webmanifest")),
+]);
 const server = http.createServer((req, res) => {
+  const asset = assets.get(req.url.split("?")[0]);
+  if (asset) {
+    res.writeHead(200, {
+      "Content-Type": asset[0],
+      "Content-Length": asset[1].length,
+      "Cache-Control": "no-cache",
+    });
+    return res.end(asset[1]);
+  }
   if (req.url.startsWith("/api/")) return accounts.api(req, res);
   const file = path.join(__dirname, "index.html");
   fs.readFile(file, (err, data) => {

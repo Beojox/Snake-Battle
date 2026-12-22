@@ -4,7 +4,15 @@
     name="viewport"
     content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"
   /><meta name="theme-color" content="#102219" /><title>Snake Battle</title>
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" href="/snake-192.png" type="image/png" />
+  <link rel="apple-touch-icon" href="/snake-192.png" />
   <style>
+    #installSnake { display:block; margin:8px auto; font-size:15px; min-height:44px }
+    #installSnake[hidden], .focus #installSnake, body:has(#match:not([hidden])) #installSnake { display:none }
+    @media (display-mode: standalone), (display-mode: fullscreen) {
+      #installSnake { display:none }
+    }
     * {
       box-sizing: border-box;
     }
@@ -595,6 +603,30 @@
         <h3>Wer gewinnt das Duell?</h3>
         <p>Wer in die eigene oder die andere Schlange fährt, verliert. Scheidet ihr gleichzeitig aus, gewinnt die höhere Punktzahl. Bei Gleichstand gibt’s ein Remis.</p>
       </dialog>
+    <button type="button" id="installSnake" hidden>Snake Battle installieren</button>
+    <script>
+      (() => {
+        const button = document.getElementById("installSnake");
+        let pending;
+        window.addEventListener("beforeinstallprompt", event => {
+          event.preventDefault();
+          pending = event;
+          button.hidden = false;
+        });
+        button.onclick = async () => {
+          if (!pending) return;
+          const prompt = pending;
+          pending = null;
+          button.hidden = true;
+          try { await prompt.prompt(); }
+          catch { alert("Öffne das Browsermenü und wähle „Zum Startbildschirm hinzufügen“."); }
+        };
+        window.addEventListener("appinstalled", () => {
+          pending = null;
+          button.hidden = true;
+        });
+      })();
+    </script>
     <nav>
       <button class="active" id="one">Solo</button
       ><button id="two">Duell · 2 Handys</button>
