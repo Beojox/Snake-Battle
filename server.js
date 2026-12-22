@@ -24,7 +24,7 @@ const server = http.createServer((req, res) => {
     });
     return res.end(asset[1]);
   }
-  if (req.url.startsWith("/api/")) return accounts.api(req, res);
+  if (req.url.startsWith("/api/")) return accounts.api(req, res, social);
   const file = path.join(__dirname, "index.html");
   fs.readFile(file, (err, data) => {
     if (err) {
@@ -197,8 +197,28 @@ function makeRoom(host, pace) {
   };
 }
 
+function social(me, rows, task, peer, code) {
+  const invites = [];
+  for (const [id, r] of rooms) {
+    if (!r.invitee || r.players.length !== 1) continue;
+    const host = r.players[0].user.handle;
+    if (task === "remove" && ((me === host && r.invitee === peer) ||
+        (me === r.invitee && host === peer))) {
+      discard(id,r,"Einladung beendet.");
+      continue;
+    }
+    if (r.invitee !== me || !rows.some(p=>p.status==="friend" && p.name.toLowerCase()===host)) continue;
+    if (task==="decline" && peer===host && id===code) {
+      discard(id,r,"Einladung abgelehnt.");
+    } else if (r.players[0].readyState===1) {
+      invites.push({name:r.players[0].user.name,code:id,pace:r.invitePace});
+    }
+  }
+  return {rows, invites};
+}
 function discard(code, room, reason) {
   if (rooms.get(code) !== room) return;
+  clearTimeout(room.inviteTimer);
   rooms.delete(code);
   room.close();
   for (const p of room.players) {
@@ -218,7 +238,7 @@ wss.on("connection", (ws, req) => {
     return null;
   });
 
-  let room, code, player;
+  let room, code, player, checking=false;
   ws.alive = true;
   ws.on("pong", () => (ws.alive = true));
   ws.on("message", async (raw) => {
@@ -238,6 +258,7 @@ wss.on("connection", (ws, req) => {
       if (msg.type === "ping") return send(ws, { pong: true });
       return room.input(player, msg);
     }
+    if (checking) return;
     if (msg.type === "resume") {
       const found = rooms.get(msg.code);
       const old = found?.players[msg.player];
@@ -277,11 +298,33 @@ wss.on("connection", (ws, req) => {
       });
     ws.nickname = ws.user?.name || name;
     if (msg.type === "create") {
+      const invitee = String(msg.invitee||"").trim().toLowerCase();
+      if (invitee) {
+        checking=true;
+        try {
+          if (!ws.user || !(await accounts.friends(ws.user)).rows.some(
+            p=>p.status==="friend" && p.name.toLowerCase()===invitee))
+            return send(ws,{error:"Nur bestätigte Freunde können eingeladen werden."});
+        } catch { return send(ws,{error:"Freundesliste nicht erreichbar."}); }
+        finally { checking=false; }
+        if(ws.readyState!==1) return;
+        for (const r of rooms.values())
+          if(r.invitee && r.players.length===1 && r.players[0].user.handle===ws.user.handle)
+            return send(ws,{error:"Du hast schon eine offene Einladung."});
+      }
       if (rooms.size >= 10000) return send(ws, { error: "Server voll." });
       do {
         code = String(randomInt(100000, 1000000));
       } while (rooms.has(code));
       room = makeRoom(ws, [85, 145, 230].includes(msg.pace) ? msg.pace : 145);
+      if (invitee) {
+        const created = room;
+        room.invitee=invitee;
+        room.invitePace=[85,145,230].includes(msg.pace)?msg.pace:145;
+        room.inviteTimer=setTimeout(()=>{
+          if(created.players.length===1) discard(code,created,"Einladung abgelaufen.");
+        }, 300000);
+      }
       rooms.set(code, room);
       player = 0;
     } else if (msg.type === "join") {
@@ -290,11 +333,13 @@ wss.on("connection", (ws, req) => {
       if (
         !found ||
         found.players.length !== 1 ||
+        (found.invitee && found.invitee !== ws.user?.handle) ||
         (ws.user && found.players[0].user?.handle === ws.user.handle)
       )
         return send(ws, { error: "Raum voll oder Code ungültig." });
       room = found;
       player = 1;
+      clearTimeout(room.inviteTimer);
       room.players.push(ws);
     } else return;
     send(ws, { code, player, token: ws.token, name: ws.nickname });

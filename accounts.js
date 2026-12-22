@@ -45,7 +45,7 @@ async function db(task, who, payload = {}) {
     base !== "https://mucchvbetyzpevzdpxlb.supabase.co"
   )
     throw Error("config");
-  const rpc = task.startsWith("session_") ? "sb_session" : "sb_game";
+  const rpc = ["list","request","accept","remove"].includes(task) ? "sb_social" : task.startsWith("session_") ? "sb_session" : "sb_game";
   const r = await fetch(base + "/rest/v1/rpc/" + rpc, {
     method: "POST",
     headers: {
@@ -76,7 +76,10 @@ function duelWin(user, speed, points) { return db("duelwin", user.handle, {speed
 function record(user, speed, points, victory) {
   return db("record", user.handle, { speed, points, victory });
 }
-async function api(req, res) {
+async function friends(user, task="list", peer="") {
+  return db(task, user.id, {peer});
+}
+async function api(req, res, social) {
   const reply = (data, status = 200) => {
     res.writeHead(status, {
       "Content-Type": "application/json",
@@ -106,6 +109,17 @@ async function api(req, res) {
       if (raw.length > 1024) return fail("Eingabe zu lang.");
     }
     const data = JSON.parse(raw);
+    if (req.url === "/api/friends") {
+      if (!user) return fail("Bitte erneut anmelden.",401);
+      const peer = String(data.peer || "").trim().toLowerCase();
+      if (!["list","accept","remove","request","decline"].includes(data.task))
+        return fail("Unbekannte Aktion.");
+      if (data.task !== "list" && !allowed("social:"+user.handle, 20))
+        return fail("Bitte kurz warten.",429);
+      const result = await friends(user, data.task === "decline" ? "list" : data.task, peer);
+      if (result.error) return fail(result.error);
+      return reply(social(user.handle,result.rows,data.task,peer,data.code));
+    }
     const setCookie = (value, ttl) =>
       res.setHeader(
         "Set-Cookie",
@@ -198,7 +212,7 @@ async function api(req, res) {
     fail("Spielkonto derzeit nicht erreichbar.", 503);
   }
 }
-module.exports = { session, api, record, duelWin };
+module.exports = { friends, session, api, record, duelWin };
 
 if (env.RENDER === "true") {
   Promise.all([db("lookup", "!probe"), db("scores", "!probe")]).then(

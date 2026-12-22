@@ -634,6 +634,30 @@
         });
       })();
     </script>
+    <style>
+      #social { margin:8px auto; width:min(92%,492px); padding:10px 12px; background:#163734; border:1px solid #477367; border-radius:12px }
+      #social summary { color:#baff76; font-weight:bold; cursor:pointer; padding:4px }
+      #social form, #socialList div, #social label { display:flex; align-items:center; flex-wrap:wrap; gap:6px; padding:8px 0 }
+      #social span, #social input { flex:1; min-width:90px; overflow-wrap:anywhere }
+      #social input { color:white; background:#102219; border:1px solid #578372; border-radius:9px; font-size:16px; padding:10px }
+      #social button, #social select { font-size:14px; padding:10px; min-height:42px }
+      #socialList div { border-top:1px solid #477367 }
+      #socialNotice { color:#ffdc76; font-size:14px }
+      .focus #social, body:has(#match:not([hidden])) #social {display:none}
+    </style>
+    <details id="social" hidden>
+      <summary id="socialTitle">Freunde</summary>
+      <form id="addFriend">
+        <input id="friendName" aria-label="Spielername" placeholder="Spielername" required maxlength="18" autocomplete="off" />
+        <button>Anfragen</button>
+      </form>
+      <label>Duelltempo <select id="friendPace">
+        <option value="230">Gemütlich</option><option value="145" selected>Normal</option><option value="85">Schnell</option>
+      </select></label>
+      <small>Einladungen erscheinen hier für 5 Minuten. Lass den Raum offen, bis dein Freund beitritt.</small>
+      <div id="socialNotice" role="status"></div>
+      <div id="socialList"></div>
+    </details>
     <nav>
       <button class="active" id="one">Solo</button
       ><button id="two">Duell · 2 Handys</button>
@@ -847,6 +871,8 @@
           return;
         }
         accountName = profile.name;
+        byId("social").hidden = false;
+        window.dispatchEvent(new Event("friendsRefresh"));
         for (const id of ["playerName", "nick"]) {
           const entry = byId(id);
           entry.value = accountName;
@@ -1401,7 +1427,8 @@
         el("nick").oninput = () => (el("nick").dataset.edited = "1");
         let names = [],
           recorded = null;
-        function connect(join) {
+        let inviting = "";
+        function connect(join, friend = "") {
           recorded = null;
           const name = el("nick").value.trim();
           if (!name) {
@@ -1410,6 +1437,7 @@
           }
 
           stop();
+          inviting = friend;
           const pin = el("pin").value.trim();
           if (join && !/^[0-9]{6}$/.test(pin))
             return info("Bitte sechs Ziffern eingeben.");
@@ -1420,7 +1448,7 @@
           openSocket(
             join
               ? { type: "join", code: pin, name }
-              : { type: "create", name, pace: +el("pace").value },
+              : { type: "create", name, pace: +el("pace").value, invitee: friend },
           );
         }
         function openSocket(request) {
@@ -1488,8 +1516,8 @@
                 el(k).disabled = true;
 
               el("room").textContent = code;
-              el("share").hidden = !!me;
-              info("Warte auf das zweite Handy …");
+              el("share").hidden = !!me || !!inviting;
+              info(inviting ? "Einladung an " + inviting + " gesendet. Warte auf Beitritt …" : "Warte auf das zweite Handy …");
             }
             if (msg.state) {
               names = msg.names;
@@ -1543,6 +1571,88 @@
             openSocket();
           }
         } catch {}
+        const social = el("social"), notice = el("socialNotice");
+        let revision = 0, lastSocial = "", busy = false;
+        function friendGame(friend, pin) {
+          if (el("host").disabled || el("playerName").disabled) {
+            notice.textContent = "Beende zuerst deine laufende Runde oder trenne den Raum.";
+            return;
+          }
+          social.open = false;
+          switchMode(true);
+          if (pin) el("pin").value = pin;
+          else el("pace").value = el("friendPace").value;
+          connect(!!pin, pin ? "" : friend);
+        }
+        function showSocial(data) {
+          const key = JSON.stringify(data);
+          if (lastSocial === key) return;
+          const list = el("socialList");
+          list.replaceChildren();
+          const people = status => data.rows.filter(p=>p.status===status);
+          const pending = people("incoming").length + data.invites.length;
+          el("socialTitle").textContent = "Freunde ("+people("friend").length+")" +
+            (pending ? " · "+pending+" offen" : "");
+          function row(text, actions) {
+            const line = document.createElement("div"), name = document.createElement("span");
+            name.textContent = text;
+            line.append(name);
+            for (const [label,click] of actions) {
+              const b=document.createElement("button");
+              b.textContent=label;
+              b.onclick=click;
+              line.append(b);
+            }
+            list.append(line);
+          }
+          for (const i of data.invites)
+            row(i.name+" lädt dich ein · "+({230:"Gemütlich",145:"Normal",85:"Schnell"})[i.pace],
+              [["Beitreten",()=>friendGame(i.name,i.code)],["Ablehnen",()=>syncFriends("decline",i.name,i.code)]]);
+          for (const p of people("incoming"))
+            row(p.name+" · Anfrage",[["Annehmen",()=>syncFriends("accept",p.name)],["Ablehnen",()=>syncFriends("remove",p.name)]]);
+          for (const p of people("friend"))
+            row(p.name,[["Einladen",()=>friendGame(p.name)],["Entfernen",()=>{
+              if(confirm(p.name+" aus der Freundesliste entfernen?")) syncFriends("remove",p.name);
+            }]]);
+          for (const p of people("outgoing"))
+            row(p.name+" · angefragt",[["Zurückziehen",()=>syncFriends("remove",p.name)]]);
+          if (!data.rows.length) list.textContent="Noch keine Freunde. Gib oben einen Spielernamen ein.";
+          lastSocial=key;
+        }
+        async function syncFriends(task="list",peer="",code="") {
+          if (busy || !accountName || document.hidden) return;
+          const rev=++revision;
+          const write=task!=="list";
+          if(write) busy=true;
+          try {
+            const result=await request("friends",{task,peer,code});
+            if (rev!==revision) return;
+            showSocial(result);
+            if (write || notice.dataset.failed==="yes") notice.textContent="";
+            notice.dataset.failed="";
+            if(task==="request") {
+              el("friendName").value="";
+              notice.textContent="Anfrage gesendet.";
+            }
+          } catch(e) {
+            if (rev===revision) {
+              notice.textContent=e.message;
+              notice.dataset.failed=write?"":"yes";
+            }
+          } finally { if(write) busy=false; }
+        }
+        el("addFriend").onsubmit=e=>{
+          e.preventDefault();
+          syncFriends("request",el("friendName").value.trim());
+        };
+        function refreshFriends(){
+          if(!el("host").disabled && !el("playerName").disabled) syncFriends();
+        }
+        window.addEventListener("friendsRefresh",refreshFriends);
+        document.addEventListener("visibilitychange",refreshFriends);
+        social.ontoggle=()=>{ if(social.open) syncFriends(); };
+        setInterval(refreshFriends,15000);
+        refreshFriends();
         el("host").onclick = () => connect(false);
         el("join").onclick = () => connect(true);
         ready.onclick = () => {
