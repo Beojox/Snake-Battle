@@ -1218,7 +1218,9 @@
             countdownTimer = null;
             state = "playing";
             ui();
-            timer = setInterval(tick, Number($("speed").value));
+            // Keep stored leaderboard IDs independent of movement timing.
+            const stepMs = { 230: 320, 145: 230, 85: 145 }[speedKey()];
+            timer = setInterval(tick, stepMs);
           }, 1000);
         }
         function toggle() {

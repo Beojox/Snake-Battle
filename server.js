@@ -105,7 +105,9 @@ function makeRoom(host, pace) {
         if (--state.count === 0) {
           clearInterval(loop);
           state.phase = "play";
-          loop = setInterval(step, state.p);
+          // Keep stored leaderboard IDs independent of movement timing.
+          const stepMs = { 230: 320, 145: 230, 85: 145 }[state.p];
+          loop = setInterval(step, stepMs);
         }
         sync();
       }, 1000);
