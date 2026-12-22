@@ -57,9 +57,10 @@
       aspect-ratio: 1;
       border: 3px solid #5a9468;
       border-radius: 12px;
-      touch-action: none;
+      touch-action: pan-y;
       background: #203d2b;
     }
+    canvas.steering { touch-action: none; }
     .buttons {
       display: flex;
       gap: 8px;
@@ -369,7 +370,6 @@
       }
       #field {
         display: block;
-        touch-action: none;
         width: 100%;
         border-color: #427266;
       }
@@ -780,15 +780,16 @@
       </div>
     </div>
     <script>
-      function bindSwipes(board, turn, enabled = () => true) {
+      function bindSwipes(board, turn) {
         let start = null;
         board.addEventListener("pointerdown", e => {
-          if (!enabled() || !e.isPrimary || e.button !== 0) return;
+          if (!board.classList.contains("steering") || !e.isPrimary || e.button !== 0) return;
           start = e;
           try { board.setPointerCapture(e.pointerId); } catch {}
         });
         function move(e) {
           if (!start || start.pointerId !== e.pointerId) return;
+          if (!board.classList.contains("steering")) { start = null; return; }
           const dx = e.clientX - start.clientX, dy = e.clientY - start.clientY;
           if (Math.max(Math.abs(dx), Math.abs(dy)) < 12) return;
           start = e;
@@ -1020,6 +1021,7 @@
             : null;
         }
         function ui() {
+          c.classList.toggle("steering", state === "playing");
           $("guideOpen").disabled = state === "countdown";
           $("playerName").disabled = ["playing", "paused", "countdown"].includes(state);
           $("score").textContent = score;
@@ -1228,7 +1230,7 @@
           if (e.key === "Escape" && !document.fullscreenElement)
             focusView(false);
         });
-        bindSwipes(c, steer, () => state === "playing");
+        bindSwipes(c, steer);
         document.addEventListener("keydown", (e) => {
           if (document.getElementById("guide").open) return;
           if ($("solo").hidden || e.target.matches("input,select")) return;
@@ -1312,6 +1314,7 @@
           } catch {}
         }
         function disconnect() {
+          field.classList.remove("steering");
           clearTimeout(timeout);
           clearTimeout(retry);
           clearTimeout(probe);
@@ -1501,6 +1504,7 @@
 
               render();
               if (msg.missing) {
+                field.classList.remove("steering");
                 ready.disabled = true;
                 info("Warte auf die Rückkehr des Mitspielers …");
               }
@@ -1600,6 +1604,7 @@
               " " +
               names[1];
           }
+          field.classList.toggle("steering", phase === "play");
           wasPlaying = phase === "play";
           for (let n = 0; n < 400; n++) {
             ctx.fillStyle =
