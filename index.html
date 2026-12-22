@@ -535,6 +535,36 @@
       </div>
       <div role="status" id="accountMsg"></div>
     </details>
+      <style>
+        #guideOpen { display:block; width:min(92%,492px); background:#163734; color:#d5ffac; border:1px solid #477367; min-height:44px; margin:6px auto }
+        .focus #guideOpen, #guideOpen[hidden], body:has(#match:not([hidden])) #guideOpen {display:none}
+        #guide { width:min(390px,92vw); max-height:85dvh; padding:18px; border:1px solid #477367; border-radius:20px; background:#0d2525; color:#effff5; text-align:left; overscroll-behavior:contain }
+        #guide::backdrop { background:#020e12cc }
+        #guide h2 { font-size:21px; margin:0 }
+        #guide h3 { margin:16px 0 4px; font-size:16px; color:#baff76 }
+        #guide p { margin:4px 0; line-height:1.45; font-size:15px; color:#e1eeec; text-align:left }
+        #guide form { display:flex; align-items:center; justify-content:space-between }
+        #guide button { width:44px; min-height:44px; padding:0; font-size:24px }
+        body:has(#guide[open]) { overflow:hidden }
+      </style>
+      <button id="guideOpen" type="button" aria-haspopup="dialog" aria-controls="guide">ⓘ Anleitung</button>
+      <dialog id="guide" aria-labelledby="guideTitle">
+        <form method="dialog">
+          <h2 id="guideTitle">Spielanleitung</h2>
+          <button autofocus aria-label="Schließen">×</button>
+        </form>
+        <h3>Lenken</h3>
+        <p>Wisch übers Spielfeld oder tippe auf die Pfeile. Am Rand kommst du auf der anderen Seite wieder rein.</p>
+        <h3>Solo</h3>
+        <p>Trag deinen Namen ein, wähl das Tempo und tippe auf „Start“. Jeder rote Apfel bringt 10 Punkte. Wenn du dich selbst triffst, ist die Runde vorbei. Jedes Tempo hat eine eigene Top 10. Melde dich für die Online-Rangliste an.</p>
+        <h3>Duell · 2 Handys</h3>
+        <p>Öffnet das Spiel auf beiden Handys. Grün wählt das Tempo und erstellt den Raum. Blau tritt per Link oder Raumcode bei. Tippt beide auf „Bereit“.</p>
+        <h3>Farbpunkte im Duell</h3>
+        <p><b style="color:#baff76">Grün</b> sammelt Grün, <b style="color:#76ddff">Blau</b> sammelt Blau. Deine Farbe bringt 10 Punkte und ein Feld Wachstum. Die andere bleibt liegen.</p>
+        <p><b style="color:#ffdc35">★ Goldstern</b> · Nach fünf Farbtreffern zusammen erscheint ein Stern. Wer ihn zuerst erwischt, bekommt 30 Punkte und wächst um drei Felder.</p>
+        <h3>Wer gewinnt das Duell?</h3>
+        <p>Wer in die eigene oder die andere Schlange fährt, verliert. Scheidet ihr gleichzeitig aus, gewinnt die höhere Punktzahl. Bei Gleichstand gibt’s ein Remis.</p>
+      </dialog>
     <nav>
       <button class="active" id="one">Solo</button
       ><button id="two">Duell · 2 Handys</button>
@@ -598,12 +628,6 @@
           ><button data-turn="1">↓</button>
         </div>
       </div>
-      <p>
-        Wisch zum Lenken. Deine Farbe gibt 10 Punkte, die andere bleibt liegen.
-        Nach fünf Farbtreffern erscheint ein Goldstern für beide (+30). Am Rand geht’s gegenüber
-        weiter. Wer eine Schlange rammt, verliert. Scheiden beide gleichzeitig aus,
-        gewinnt, wer mehr Punkte hat. Bei Gleichstand gibt’s ein Remis.
-      </p>
       <div class="ranking" id="stats"></div>
       <small id="timing"></small>
       <section class="ranking">
@@ -849,6 +873,10 @@
         try {
           best = Number(localStorage.getItem("snake-wrap-best")) || 0;
         } catch (e) {}
+        try {
+          const pace = localStorage.getItem("snake-solo-pace");
+          if (["230","145","85"].includes(pace)) $("speed").value = pace;
+        } catch {}
         function speedKey() {
           return $("speed").value;
         }
@@ -925,6 +953,7 @@
             : null;
         }
         function ui() {
+          $("guideOpen").disabled = state === "countdown";
           $("playerName").disabled = ["playing", "paused", "countdown"].includes(state);
           $("score").textContent = score;
           $("best").textContent = best;
@@ -1072,6 +1101,7 @@
         $("start").onclick = toggle;
         $("reset").onclick = reset;
         $("speed").onchange = () => {
+          try { localStorage.setItem("snake-solo-pace", speedKey()); } catch {}
           if (state === "playing" || state === "paused") saveResult();
           reset();
           showRanks();
@@ -1127,11 +1157,13 @@
           focusView(!!document.fullscreenElement),
         );
         document.addEventListener("keydown", (e) => {
+          if (document.getElementById("guide").open) return;
           if (e.key === "Escape" && !document.fullscreenElement)
             focusView(false);
         });
         bindSwipes(c, steer, () => state === "playing");
         document.addEventListener("keydown", (e) => {
+          if (document.getElementById("guide").open) return;
           if ($("solo").hidden || e.target.matches("input,select")) return;
           let d = {
             ArrowUp: [0, -1],
@@ -1150,6 +1182,9 @@
         try {
           $("playerName").value = localStorage.getItem("snake-wrap-name") || "";
         } catch (e) {}
+        $("guideOpen").addEventListener("click", () => {
+          if (state === "playing") toggle();
+        });
         $("two").onclick = () => {
           if (state === "playing") toggle();
           switchMode(true);
@@ -1160,7 +1195,23 @@
     </script>
     <script>
       const el = (id) => document.getElementById(id);
+      const guide = el("guide");
+      el("guideOpen").onclick = () => {
+        guide.showModal();
+        guide.scrollTop = 0;
+      };
+      guide.onclick = e => {
+        if (e.target !== guide) return;
+        const box = guide.getBoundingClientRect();
+        if (e.clientX < box.left || e.clientX > box.right ||
+            e.clientY < box.top || e.clientY > box.bottom) guide.close();
+      };
       function switchMode(dual) {
+        try {
+          if (!dual && /^#[0-9]{6}$/.test(location.hash))
+            history.replaceState(history.state, "", location.pathname + location.search);
+        } catch {}
+        try { sessionStorage.setItem("snake-mode", dual ? "duel" : "solo"); } catch {}
         if (dual && !el("nick").dataset.edited)
           el("nick").value = el("playerName").value;
 
@@ -1216,6 +1267,7 @@
           state = shown = null;
           fx.replaceChildren();
           fx.className = "";
+          el("guideOpen").hidden = false;
           el("match").hidden = true;
           el("setup").hidden = false;
           el("room").textContent = "";
@@ -1401,6 +1453,9 @@
             info("Gib den Raumcode am zweiten Handy ein.");
           }
         };
+        try {
+          if (!location.hash && sessionStorage.getItem("snake-mode") === "duel") switchMode(true);
+        } catch {}
         if (/^#[0-9]{6}$/.test(location.hash)) {
           el("pin").value = location.hash.slice(1);
           switchMode(true);
@@ -1442,6 +1497,8 @@
             el("setup").hidden = true;
             el("match").hidden = false;
             const waiting = ["wait", "end", "paused"].includes(phase);
+            el("guideOpen").hidden = !waiting;
+            if (!waiting && guide.open) guide.close();
             ready.parentElement.hidden = !waiting;
             ready.disabled = a[me];
             ready.textContent = a[me]
@@ -1576,6 +1633,7 @@
           .querySelectorAll("[data-turn]")
           .forEach((b) => (b.onclick = () => steer(+b.dataset.turn)));
         document.addEventListener("keydown", (e) => {
+          if (document.getElementById("guide").open) return;
           let d = ["ArrowRight", "ArrowDown", "ArrowLeft", "ArrowUp"].indexOf(
             e.key,
           );
