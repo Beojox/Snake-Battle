@@ -11,6 +11,8 @@ const rooms = new Map();
 const assets = new Map(Object.entries(require("./icons.json")).map(
   ([url, data]) => [url, ["image/png", Buffer.from(data, "base64")]],
 ));
+for(const filename of ["sw.js","push-client.js"])
+  assets.set("/"+filename,["application/javascript",fs.readFileSync(path.join(__dirname,filename))]);
 assets.set("/manifest.webmanifest", [
   "application/manifest+json", fs.readFileSync(path.join(__dirname, "manifest.webmanifest")),
 ]);
@@ -328,6 +330,7 @@ wss.on("connection", (ws, req) => {
         }, 300000);
       }
       rooms.set(code, room);
+      if(invitee) accounts.notifyDuel(ws.user,invitee);
       player = 0;
     } else if (msg.type === "join") {
       code = msg.code;

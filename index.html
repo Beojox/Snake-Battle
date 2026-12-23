@@ -652,6 +652,8 @@
     </style>
     <details id="social" hidden>
       <summary id="socialTitle">Freunde</summary>
+      <button id="pushToggle" type="button" hidden>Mitteilungen aktivieren</button>
+      <small id="pushHint" role="status" style="display:block;margin:6px auto"></small>
       <form id="addFriend">
         <input id="friendName" aria-label="Spielername" placeholder="Spielername" required maxlength="18" autocomplete="off" />
         <button>Anfragen</button>
@@ -663,6 +665,7 @@
       <div id="socialNotice" role="status"></div>
       <div id="socialList"></div>
     </details>
+    <script src="/push-client.js"></script>
     <nav>
       <button class="active" id="one">Solo</button
       ><button id="two">Duell · 2 Handys</button>
@@ -916,6 +919,7 @@
         accountName = profile.name;
         rankListeners.forEach(fn => fn());
         byId("social").hidden = false;
+        window.dispatchEvent(new Event("snakeLogin"));
         window.dispatchEvent(new Event("friendsRefresh"));
         for (const id of ["playerName", "nick"]) {
           const entry = byId(id);

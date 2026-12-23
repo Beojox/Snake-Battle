@@ -1,3 +1,4 @@
+const push = require("./push");
 const {
   randomBytes,
   createHash,
@@ -106,9 +107,18 @@ async function api(req, res, social) {
     req.setEncoding("utf8");
     for await (const part of req) {
       raw += part;
-      if (raw.length > 1024) return fail("Eingabe zu lang.");
+      if (raw.length > (req.url === "/api/push" ? 2048 : 1024)) return fail("Eingabe zu lang.");
     }
     const data = JSON.parse(raw);
+    if (req.url === "/api/push") {
+      if (!user) return fail("Bitte erneut anmelden.",401);
+      if (!allowed("push:"+user.handle,30)) return fail("Bitte kurz warten.",429);
+      if (data.config) return reply({publicKey:push.signing().publicKey});
+      if (typeof data.enabled!=="boolean" || !push.valid(data.subscription)) return fail("Ungültiges Gerät.");
+      const {endpoint,keys}=data.subscription;
+      push.register(user,{endpoint,keys},data.enabled);
+      return reply({ok:true});
+    }
     if (req.url === "/api/friends") {
       if (!user) return fail("Bitte erneut anmelden.",401);
       const peer = String(data.peer || "").trim().toLowerCase();
@@ -118,6 +128,7 @@ async function api(req, res, social) {
         return fail("Bitte kurz warten.",429);
       const result = await friends(user, data.task === "decline" ? "list" : data.task, peer);
       if (result.error) return fail(result.error);
+      if (data.task==="request") push.notify(db,user,peer,"friend");
       return reply(social(user.handle,result.rows,data.task,peer,data.code));
     }
     const setCookie = (value, ttl) =>
@@ -130,7 +141,7 @@ async function api(req, res, social) {
           ttl,
       );
     if (req.url === "/api/logout") {
-      if (user) await db("session_delete", user.id);
+      if (user) { await db("session_delete", user.id); push.forget(user.id); }
       setCookie("", 0);
       return reply({});
     }
@@ -212,7 +223,7 @@ async function api(req, res, social) {
     fail("Spielkonto derzeit nicht erreichbar.", 503);
   }
 }
-module.exports = { friends, session, api, record, duelWin };
+module.exports = { notifyDuel:(user,peer)=>push.notify(db,user,peer,"duel"), friends, session, api, record, duelWin };
 
 if (env.RENDER === "true") {
   Promise.all([db("lookup", "!probe"), db("scores", "!probe")]).then(
