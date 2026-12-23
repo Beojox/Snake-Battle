@@ -310,7 +310,15 @@
       }
     }
   </style>
-  <body>
+  <style>body{background:radial-gradient(ellipse at top,#294c35,#081b13 85%)}canvas{box-shadow:0 0 18px #06180e}</style>
+<script>
+function drawJungle(ctx,w,h){
+ctx.save();const g=ctx.createRadialGradient(w/2,h/2,0,w/2,h/2,w*.72);g.addColorStop(0,'#294832');g.addColorStop(1,'#102a20');ctx.fillStyle=g;ctx.fillRect(0,0,w,h);ctx.scale(w/400,h/400);
+for(let i=0;i<20;i++)for(let j=0;j<20;j++){ctx.fillStyle=(i+j)%2?'#ffffff05':'#00000009';ctx.fillRect(i*20,j*20,20,20)}
+for(let side=0;side<4;side++){ctx.save();ctx.translate(200,200);ctx.rotate(side*Math.PI/2);ctx.translate(-200,-200);ctx.strokeStyle='#66834a55';ctx.beginPath();ctx.moveTo(0,7);ctx.bezierCurveTo(120,32,260,-8,400,14);ctx.stroke();for(let i=0;i<12;i++){ctx.save();ctx.translate(i*35,5);ctx.rotate(.4+(i%3)*.6);ctx.fillStyle=i%2?'#426b4266':'#66874b55';ctx.beginPath();ctx.moveTo(0,0);ctx.bezierCurveTo(10,-12,30,-12,42,0);ctx.bezierCurveTo(30,12,10,12,0,0);ctx.fill();ctx.restore()}ctx.restore()}ctx.restore();
+}
+</script>
+<body>
     <style>
       [hidden] {
         display: none !important;
@@ -1217,11 +1225,7 @@
           }[state];
         }
         function draw() {
-          for (let y = 0; y < N; y++)
-            for (let x = 0; x < N; x++) {
-              ctx.fillStyle = (x + y) % 2 ? "#203b29" : "#284730";
-              ctx.fillRect(x * U, y * U, U, U);
-            }
+          drawJungle(ctx,N*U,N*U);
           if (food) {
             ctx.fillStyle = "#ff565c";
             ctx.beginPath();
@@ -1859,11 +1863,7 @@
           }
           field.classList.toggle("steering", phase === "play");
           wasPlaying = phase === "play";
-          for (let n = 0; n < 400; n++) {
-            ctx.fillStyle =
-              (n + Math.floor(n / 20)) % 2 ? "#153330" : "#183935";
-            ctx.fillRect((n % 20) * 20, Math.floor(n / 20) * 20, 20, 20);
-          }
+          drawJungle(ctx,400,400);
           function dot(x, y, r, c) {
             ctx.fillStyle = c;
             ctx.beginPath();
