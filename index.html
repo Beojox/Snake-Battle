@@ -627,7 +627,7 @@ ctx.restore();
         <h3>Lenken</h3>
         <p>Wisch übers Spielfeld oder tippe auf die Pfeile. Am Rand kommst du auf der anderen Seite wieder rein.</p>
         <h3>Solo</h3>
-        <p>Trag deinen Namen ein, wähl das Tempo und tippe auf „Start“. Jeder rote Apfel bringt 10 Punkte. Wenn du dich selbst triffst, ist die Runde vorbei. Jedes Tempo hat eine eigene Rangliste. Melde dich für die Online-Rangliste an.</p>
+        <p>Trag deinen Namen ein, wähl das Tempo und tippe auf „Start“. Jeder rote Apfel bringt 10 Punkte. Nach jeweils 5 bis 10 Äpfeln erscheint zusätzlich ein goldener Stern. Du hast 5 Sekunden, um dir 30 Extrapunkte zu holen. Bei Pause stoppt die Zeit. Wenn du dich selbst triffst, ist die Runde vorbei. Jedes Tempo hat eine eigene Rangliste. Melde dich für die Online-Rangliste an.</p>
         <h3>Duell · 2 Handys</h3>
         <p>Öffnet das Spiel auf beiden Handys. Grün wählt das Tempo und erstellt den Raum. Blau tritt per Link oder Raumcode bei. Tippt beide auf „Bereit“.</p>
         <h3>Farbpunkte im Duell</h3>
@@ -1202,11 +1202,45 @@ ctx.restore();
           } catch (e) {}
           showRanks();
         }
-        function apple() {
+        let star = null, starTimer = null, applesLeft;
+        const nextGap = () => 5 + Math.floor(Math.random() * 6);
+        function clearStar() {
+          clearTimeout(starTimer);
+          starTimer = null;
+          star = null;
+        }
+        function resumeStar() {
+          if (!star) return;
+          star.until = performance.now() + star.remaining;
+          starTimer = setTimeout(() => {
+            clearStar();
+            ui();
+            draw();
+          }, star.remaining);
+        }
+        function drawStar() {
+          ctx.save();
+          ctx.translate(star.x * U + 10, star.y * U + 10);
+          ctx.shadowColor = "#ffb300";
+          ctx.shadowBlur = 7;
+          ctx.fillStyle = "#ffcf22";
+          ctx.strokeStyle = "#fff6ad";
+          ctx.lineWidth = 1.3;
+          ctx.beginPath();
+          for (let i = 0; i < 10; i++) {
+            const a = i * Math.PI / 5 - Math.PI / 2, r = i % 2 ? 4.6 : 9.5;
+            ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+          }
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+          ctx.restore();
+        }
+        function apple(exclude = null) {
           let free = [];
           for (let y = 0; y < N; y++)
             for (let x = 0; x < N; x++)
-              if (!snake.some((p) => p.x === x && p.y === y))
+              if (!(exclude && exclude.x === x && exclude.y === y) && !snake.some((p) => p.x === x && p.y === y))
                 free.push({ x, y });
           return free.length
             ? free[Math.floor(Math.random() * free.length)]
@@ -1230,7 +1264,7 @@ ctx.restore();
                   : "↻ Nochmal";
           $("message").textContent = {
             ready: "Drück Start zum Spielen",
-            playing: "Sammle die roten Äpfel!",
+            playing: star ? "⭐ +30 Punkte · " + Math.ceil((star.until - performance.now()) / 1000) + " s" : "Sammle die roten Äpfel!",
             countdown: "Start in " + countdownValue + " …",
             paused: "Pause",
             over: "Game Over – " + score + " Punkte",
@@ -1245,6 +1279,7 @@ ctx.restore();
             ctx.arc(food.x * U + 10, food.y * U + 10, 8, 0, Math.PI * 2);
             ctx.fill();
           }
+          if (star) drawStar();
           paintSnake(ctx, snake, Math.atan2(dir.y,dir.x), false, state === "playing");
         }
         function reset() {
@@ -1259,6 +1294,8 @@ ctx.restore();
             { x: 3, y: 10 },
           ];
           dir = { x: 1, y: 0 };
+          clearStar();
+          applesLeft = nextGap();
           food = apple();
           score = 0;
           state = "ready";
@@ -1267,6 +1304,7 @@ ctx.restore();
           draw();
         }
         function end(win) {
+          clearStar();
           saveResult();
           clearInterval(timer);
           clearInterval(countdownTimer);
@@ -1288,15 +1326,31 @@ ctx.restore();
             end(false);
             return;
           }
+          if (star && performance.now() >= star.until) clearStar();
           snake.unshift(h);
           if (eat) {
             score += 10;
-            food = apple();
-            if (!food) {
-              end(true);
-              return;
+            food = apple(star);
+            if (!food && star) {
+              clearStar();
+              food = apple();
             }
-          } else snake.pop();
+            if (!food) return end(true);
+            if (--applesLeft <= 0 && !star) {
+              applesLeft = nextGap();
+              const spot = apple(food);
+              if (spot) {
+                star = { ...spot, remaining: 5000 };
+                resumeStar();
+              }
+            }
+          } else {
+            snake.pop();
+            if (star && h.x === star.x && h.y === star.y) {
+              score += 30;
+              clearStar();
+            }
+          }
           ui();
           draw();
         }
@@ -1327,6 +1381,7 @@ ctx.restore();
             clearInterval(countdownTimer);
             countdownTimer = null;
             state = "playing";
+            resumeStar();
             ui();
             // Keep stored leaderboard IDs independent of movement timing.
             const stepMs = { 230: 320, 145: 230, 85: 145 }[speedKey()];
@@ -1338,6 +1393,11 @@ ctx.restore();
           if (state === "playing") {
             clearInterval(timer);
             timer = null;
+            if (star) {
+              clearTimeout(starTimer);
+              star.remaining = star.until - performance.now();
+              if (star.remaining <= 0) { clearStar(); draw(); }
+            }
             state = "paused";
             ui();
           } else if (state === "ready" || state === "paused") run();
