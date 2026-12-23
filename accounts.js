@@ -152,7 +152,7 @@ async function api(req, res, social) {
         ![230, 145, 85].includes(data.speed) ||
         !Number.isInteger(data.points) ||
         data.points < 10 ||
-        data.points > 3970 ||
+        data.points > 397 * 10 + Math.floor(397 / 5) * 30 ||
         data.points % 10 ||
         !allowed(user.id, 20)
       )
