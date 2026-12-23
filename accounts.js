@@ -116,7 +116,7 @@ async function api(req, res, social) {
       if (data.config) return reply({publicKey:push.signing().publicKey});
       if (typeof data.enabled!=="boolean" || !push.valid(data.subscription)) return fail("Ungültiges Gerät.");
       const {endpoint,keys}=data.subscription;
-      push.register(user,{endpoint,keys},data.enabled);
+      await push.register(user,{endpoint,keys},data.enabled);
       return reply({ok:true});
     }
     if (req.url === "/api/friends") {

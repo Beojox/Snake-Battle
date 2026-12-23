@@ -1,3 +1,7 @@
+const store=require("./device-store");
+if(store.enabled && process.env.RENDER==="true")
+  store.health().then(()=>console.log("Snake private push storage connected"),
+    ()=>console.warn("Snake private push storage unavailable"));
 const webpush = require("web-push");
 const subject = "https://snake-battle-hz74.onrender.com";
 const providers = new Set(["web.push.apple.com","fcm.googleapis.com","updates.push.services.mozilla.com"]);
@@ -23,13 +27,13 @@ async function notify(db, user, peer, kind) {
   if(recent.get(id)>Date.now()) return;
   recent.set(id,Date.now()+30000);
   try {
-    const targets = [...devices.values()].filter(d=>d.handle===peer && d.until>Date.now());
+    const targets = store.enabled ? await store.targets(user,peer,kind) : [...devices.values()].filter(d=>d.handle===peer && d.until>Date.now());
     if(!targets.length) return;
     const vapidDetails = {subject,...signing()};
     const ttl = kind==="duel" ? 240 : 3600;
     await Promise.all(targets.map(async device=>{
       const active=await db("session_get",device.id);
-      if(active?.handle!==peer || devices.get(device.sub.endpoint)!==device) return;
+      if(active?.handle!==peer || (!store.enabled && devices.get(device.sub.endpoint)!==device)) return;
       const sub=device.sub;
       if(!valid(sub)) return;
       try {
@@ -47,6 +51,7 @@ function forget(id){
   for(const [key,d] of devices) if(d.id===id) devices.delete(key);
 }
 function register(user,sub,enabled){
+  if(store.enabled) return store.register(user,sub,enabled);
   if(!enabled){
     if(devices.get(sub.endpoint)?.id===user.id) devices.delete(sub.endpoint);
     return;
