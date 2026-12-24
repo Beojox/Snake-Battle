@@ -1617,33 +1617,32 @@ ctx.restore();
         function send(msg) {
           if (socket?.readyState === 1) socket.send(JSON.stringify(msg));
         }
-        const duelView = rankedView("duelRanks", showWins);
-        function showWins() {
+        const duelView = rankedView("duelRanks", showDuelRanks);
+        function showDuelRanks() {
           const pace = el("pace");
           const list = el("duelRanks");
           list.replaceChildren();
           const rows = onlineRanks === null ? [] :
-            onlineRanks.filter(r => +r.pace === +pace.value && r.wins > 0)
-              .sort((a,b) => b.wins-a.wins || b.duel_best-a.duel_best ||
+            onlineRanks.filter(r => +r.pace === +pace.value && (r.duel_best > 0 || r.wins > 0))
+              .sort((a,b) => b.duel_best-a.duel_best ||
                 a.nickname.localeCompare(b.nickname));
           const visible = duelView(rows, pace.value, onlineRanks ? accountName : "", title => {
             el("duelTitle").textContent = "Duell · " + title + " – " + pace.selectedOptions[0].textContent;
           });
           for (const [r,li] of visible) {
-            li.textContent = r.nickname + " · " + r.wins +
-              (r.wins === 1 ? " Sieg" : " Siege") +
-              " · Rekord " + r.duel_best + " Punkte";
+            li.textContent = r.nickname + " · " + (r.duel_best ?? 0) + " Punkte · " +
+              r.wins + (r.wins === 1 ? " Sieg" : " Siege");
             list.append(li);
           }
           if (!rows.length) list.textContent = onlineRanks === null
             ? "Online-Rangliste derzeit nicht erreichbar"
-            : "Noch kein Sieg";
+            : "Noch kein gewertetes Duell";
           el("duelNote").textContent =
-            "Gemeinsame Online-Rangliste · nur angemeldete Spieler";
+            "Bester Punktestand aus einem gewonnenen Duell · nur angemeldete Spieler";
         }
-        rankListeners.add(showWins);
-        el("pace").onchange = () => showWins();
-        showWins();
+        rankListeners.add(showDuelRanks);
+        el("pace").onchange = () => showDuelRanks();
+        showDuelRanks();
         el("nick").oninput = () => (el("nick").dataset.edited = "1");
         let names = [],
           recorded = null;
@@ -1746,9 +1745,9 @@ ctx.restore();
               if (state.phase === "end" && recorded !== state.r) {
                 recorded = state.r;
                 persist();
-                showWins();
+                showDuelRanks();
                 loadOnlineRanks();
-              } else if (state.phase === "wait") showWins();
+              } else if (state.phase === "wait") showDuelRanks();
 
               render();
               if (msg.missing) {
