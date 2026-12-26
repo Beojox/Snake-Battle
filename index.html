@@ -60,6 +60,7 @@
       touch-action: pan-y;
       background: #203d2b;
     }
+    canvas.steering { touch-action: none; }
     .pad { position: relative; }
     .pad .swipeArea {
       position:absolute; inset:0; border-radius:18px; border:2px solid #80c897;
@@ -641,7 +642,7 @@ ctx.restore();
           <button autofocus aria-label="Schließen">×</button>
         </form>
         <h3>Lenken</h3>
-        <p>Unter dem Spielfeld kannst du zwischen Pfeilen und Touchpad wechseln. Wisch auf dem Touchpad in die gewünschte Richtung. Am Rand kommst du auf der anderen Seite wieder rein.</p>
+        <p>Unter dem Spielfeld kannst du zwischen Pfeilen und Touchpad wechseln. Auf dem Spielfeld kannst du bei beiden Einstellungen wischen. Am Rand kommst du auf der anderen Seite wieder rein.</p>
         <h3>Solo</h3>
         <p>Trag deinen Namen ein, wähl das Tempo und tippe auf „Start“. Jeder rote Apfel bringt 10 Punkte. Nach jeweils 5 bis 10 Äpfeln erscheint zusätzlich ein goldener Stern. Du hast 5 Sekunden, um dir 30 Extrapunkte zu holen. Bei Pause stoppt die Zeit. Wenn du dich selbst triffst, ist die Runde vorbei. Jedes Tempo hat eine eigene Rangliste. Melde dich für die Online-Rangliste an.</p>
         <h3>Duell · 2 Handys</h3>
@@ -879,7 +880,7 @@ ctx.restore();
         <div class="label" id="soloRankNote">Rankings werden geladen …</div>
       </section>
       <div class="note">
-        Tipp auf einen Pfeil oder wähl „Touchpad“ zum Wischen. Am Rand kommst auf der
+        Wisch direkt am Spielfeld oder nutz unten die Pfeile oder das Touchpad. Am Rand kommst auf der
         gegenüberliegenden Seite wieder rein!
       </div>
     </div>
@@ -910,27 +911,31 @@ ctx.restore();
           for (const update of controlModes) update(useTouchpad);
           try { localStorage.setItem("snake-controls", useTouchpad ? "touch" : "arrows"); } catch {}
         };
-        area.addEventListener("pointerdown", e => {
-          if (!pad.classList.contains("swiping") || !board.classList.contains("steering") || !e.isPrimary || e.button !== 0) return;
-          start = e;
-          try { area.setPointerCapture(e.pointerId); } catch {}
-        });
-        function move(e) {
-          if (!start || start.pointerId !== e.pointerId) return;
-          if (!pad.classList.contains("swiping") || !board.classList.contains("steering")) { start = null; return; }
-          const dx = e.clientX - start.clientX, dy = e.clientY - start.clientY;
-          if (Math.max(Math.abs(dx), Math.abs(dy)) < 12) return;
-          start = e;
-          if (Math.abs(dx) > Math.abs(dy)) turn(Math.sign(dx), 0);
-          else turn(0, Math.sign(dy));
+        for (const surface of [board, area]) {
+          const enabled = () => board.classList.contains("steering") &&
+            (surface === board || pad.classList.contains("swiping"));
+          surface.addEventListener("pointerdown", e => {
+            if (!enabled() || !e.isPrimary || e.button !== 0) return;
+            start = e;
+            try { surface.setPointerCapture(e.pointerId); } catch {}
+          });
+          function move(e) {
+            if (!start || start.pointerId !== e.pointerId) return;
+            if (!enabled()) { start = null; return; }
+            const dx = e.clientX - start.clientX, dy = e.clientY - start.clientY;
+            if (Math.max(Math.abs(dx), Math.abs(dy)) < 12) return;
+            start = e;
+            if (Math.abs(dx) > Math.abs(dy)) turn(Math.sign(dx), 0);
+            else turn(0, Math.sign(dy));
+          }
+          surface.addEventListener("pointermove", move);
+          function finish(e) {
+            if (start?.pointerId === e.pointerId) start = null;
+          }
+          surface.addEventListener("pointerup", e => { move(e); finish(e); });
+          surface.addEventListener("pointercancel", finish);
+          surface.addEventListener("lostpointercapture", finish);
         }
-        area.addEventListener("pointermove", move);
-        function finish(e) {
-          if (start?.pointerId === e.pointerId) start = null;
-        }
-        area.addEventListener("pointerup", e => { move(e); finish(e); });
-        area.addEventListener("pointercancel", finish);
-        area.addEventListener("lostpointercapture", finish);
       }
       function rankedView(id, redraw) {
         const list = byId(id);
