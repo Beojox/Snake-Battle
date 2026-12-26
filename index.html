@@ -60,7 +60,23 @@
       touch-action: pan-y;
       background: #203d2b;
     }
-    canvas.steering { touch-action: none; }
+    .pad { position: relative; }
+    .pad .swipeArea {
+      position:absolute; inset:0; border-radius:18px; border:2px solid #80c897;
+      display:grid; place-content:center; text-align:center; gap:4px;
+      background:radial-gradient(ellipse,#265648,#102822);
+      color:#e4ffeb; font:600 15px system-ui; touch-action:none;
+      user-select:none; -webkit-user-select:none; -webkit-touch-callout:none;
+    }
+    .swipeArea::before { content:"↔  ↕"; font-size:26px; color:#baff76; }
+    .swipeArea:active { border-color:#baff76; }
+    .pad:not(.swiping) .swipeArea { display:none; }
+    .pad.swiping > button:not(.switchPad) { visibility:hidden; }
+    :is(#solo,#duel) .pad button.switchPad {
+      grid-area:1/3; align-self:start; z-index:1; height:100%; max-height:44px;
+      font:600 14px/1 system-ui; color:#d5ffb2; background:#163734;
+      border:1px solid #77aa86; border-radius:12px;
+    }
     .buttons {
       display: flex;
       gap: 8px;
@@ -625,7 +641,7 @@ ctx.restore();
           <button autofocus aria-label="Schließen">×</button>
         </form>
         <h3>Lenken</h3>
-        <p>Wisch übers Spielfeld oder tippe auf die Pfeile. Am Rand kommst du auf der anderen Seite wieder rein.</p>
+        <p>Unter dem Spielfeld kannst du zwischen Pfeilen und Touchpad wechseln. Wisch auf dem Touchpad in die gewünschte Richtung. Am Rand kommst du auf der anderen Seite wieder rein.</p>
         <h3>Solo</h3>
         <p>Trag deinen Namen ein, wähl das Tempo und tippe auf „Start“. Jeder rote Apfel bringt 10 Punkte. Nach jeweils 5 bis 10 Äpfeln erscheint zusätzlich ein goldener Stern. Du hast 5 Sekunden, um dir 30 Extrapunkte zu holen. Bei Pause stoppt die Zeit. Wenn du dich selbst triffst, ist die Runde vorbei. Jedes Tempo hat eine eigene Rangliste. Melde dich für die Online-Rangliste an.</p>
         <h3>Duell · 2 Handys</h3>
@@ -863,34 +879,58 @@ ctx.restore();
         <div class="label" id="soloRankNote">Rankings werden geladen …</div>
       </section>
       <div class="note">
-        Wisch am Spielfeld oder benutz die Pfeile. Am Rand kommst auf der
+        Tipp auf einen Pfeil oder wähl „Touchpad“ zum Wischen. Am Rand kommst auf der
         gegenüberliegenden Seite wieder rein!
       </div>
     </div>
     <script>
+      const controlModes = [];
+      let useTouchpad = false;
+      try { useTouchpad = localStorage.getItem("snake-controls") === "touch"; } catch {}
       function bindSwipes(board, turn) {
+        const pad = board.closest(".app").querySelector(".pad");
+        const area = document.createElement("div");
+        area.className = "swipeArea";
+        area.textContent = "Hier wischen";
+        const toggle = document.createElement("button");
+        toggle.type = "button";
+        toggle.className = "switchPad";
+        pad.append(area, toggle);
         let start = null;
-        board.addEventListener("pointerdown", e => {
-          if (!board.classList.contains("steering") || !e.isPrimary || e.button !== 0) return;
+        function apply(active) {
+          start = null;
+          pad.classList.toggle("swiping", active);
+          toggle.textContent = active ? "Pfeile" : "Touchpad";
+          toggle.setAttribute("aria-label", "Zu " + (active ? "Pfeilen" : "Touchpad") + " wechseln");
+        }
+        controlModes.push(apply);
+        apply(useTouchpad);
+        toggle.onclick = () => {
+          useTouchpad = !useTouchpad;
+          for (const update of controlModes) update(useTouchpad);
+          try { localStorage.setItem("snake-controls", useTouchpad ? "touch" : "arrows"); } catch {}
+        };
+        area.addEventListener("pointerdown", e => {
+          if (!pad.classList.contains("swiping") || !board.classList.contains("steering") || !e.isPrimary || e.button !== 0) return;
           start = e;
-          try { board.setPointerCapture(e.pointerId); } catch {}
+          try { area.setPointerCapture(e.pointerId); } catch {}
         });
         function move(e) {
           if (!start || start.pointerId !== e.pointerId) return;
-          if (!board.classList.contains("steering")) { start = null; return; }
+          if (!pad.classList.contains("swiping") || !board.classList.contains("steering")) { start = null; return; }
           const dx = e.clientX - start.clientX, dy = e.clientY - start.clientY;
           if (Math.max(Math.abs(dx), Math.abs(dy)) < 12) return;
           start = e;
           if (Math.abs(dx) > Math.abs(dy)) turn(Math.sign(dx), 0);
           else turn(0, Math.sign(dy));
         }
-        board.addEventListener("pointermove", move);
+        area.addEventListener("pointermove", move);
         function finish(e) {
           if (start?.pointerId === e.pointerId) start = null;
         }
-        board.addEventListener("pointerup", e => { move(e); finish(e); });
-        board.addEventListener("pointercancel", finish);
-        board.addEventListener("lostpointercapture", finish);
+        area.addEventListener("pointerup", e => { move(e); finish(e); });
+        area.addEventListener("pointercancel", finish);
+        area.addEventListener("lostpointercapture", finish);
       }
       function rankedView(id, redraw) {
         const list = byId(id);
